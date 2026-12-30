@@ -1,5 +1,8 @@
 """Glide and push follow the Gymnasium rules, start at the right speed, and score speed and one-blade glides."""
 
+import math
+
+import mujoco
 import numpy as np
 import pytest
 from gymnasium.utils.env_checker import check_env
@@ -82,6 +85,19 @@ def test_hold_head_drives_only_the_legs():
 def test_default_still_drives_all_fifteen_motors():
     env = make_task("push")
     assert env.action_space.shape == (15,) and env.observation_space.shape == (51,)
+
+
+def test_own_heading_pays_for_gliding_where_it_faces():
+    # A duck that has turned 55 degrees and glides straight ahead at 0.75 m/s.
+    for own, forward, sideways in ((True, 0.75, 0.0), (False, 0.75 * math.cos(math.radians(55)), 0.75 * math.sin(math.radians(55)))):
+        env = make_task("glide", own_heading=own)
+        env.reset(seed=0)
+        a = math.radians(55)
+        env.data.qpos[3:7] = (math.cos(a / 2), 0.0, 0.0, math.sin(a / 2))  # trunk turned 55 degrees about up
+        env.data.qvel[0:2] = (0.75 * math.cos(a), 0.75 * math.sin(a))
+        mujoco.mj_forward(env.model, env.data)
+        assert env.forward_speed() == pytest.approx(forward, abs=0.02)
+        assert abs(env.sideways_speed()) == pytest.approx(sideways, abs=0.02)
 
 
 def test_stand_reward_is_unchanged():

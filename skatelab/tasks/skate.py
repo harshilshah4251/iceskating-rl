@@ -23,6 +23,9 @@ from .stand import StandCfg, StandEnv
 class GlideCfg(StandCfg):
     start_speed: tuple[float, float] = (0.5, 1.5)
     """Forward speed at the start of a try, drawn at random [m/s]."""
+    own_heading: bool = False
+    """Measure "forward" and "sideways" along the duck's own heading, not the rink's x and y. Off only for old runs:
+    with it off, a duck that turns is paid less for gliding straight ahead and fined for "sliding sideways"."""
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,8 @@ class PushCfg(StandCfg):
     """Speed that earns the full forward reward [m/s]."""
     one_blade_share: float = 0.75
     """A "glide on one blade" means one blade carries at least this share of the weight."""
+    own_heading: bool = False
+    """As for glide: measure "forward" and "sideways" along the duck's own heading."""
 
 
 class _MovingEnv(StandEnv):
@@ -48,11 +53,26 @@ class _MovingEnv(StandEnv):
         self.data.qvel[0] = self.np_random.uniform(*self.cfg.start_speed)
         return self._obs(), info
 
+    def heading(self) -> tuple[float, float]:
+        """The duck's forward direction on the ice, as a unit arrow (x, y): its trunk's forward arrow, flattened."""
+        r = self._trunk_rot()
+        hx, hy = r[0, 0], r[1, 0]
+        norm = max((hx * hx + hy * hy) ** 0.5, 1e-6)
+        return hx / norm, hy / norm
+
     def forward_speed(self) -> float:
-        return float(self.data.qvel[0])  # the trunk's speed along +x [m/s]
+        vx, vy = self.data.qvel[0], self.data.qvel[1]
+        if not self.cfg.own_heading:
+            return float(vx)  # old runs: speed along the rink's +x [m/s]
+        hx, hy = self.heading()
+        return float(vx * hx + vy * hy)  # speed along the way the duck faces [m/s]
 
     def sideways_speed(self) -> float:
-        return float(self.data.qvel[1])  # the trunk's speed along y [m/s]
+        vx, vy = self.data.qvel[0], self.data.qvel[1]
+        if not self.cfg.own_heading:
+            return float(vy)  # old runs: speed along the rink's y [m/s]
+        hx, hy = self.heading()
+        return float(-vx * hy + vy * hx)  # speed to the duck's left [m/s]: a skid, not gliding where it faces
 
     def blade_loads(self) -> np.ndarray:
         # The up force BladeForce put on each blade on the last physics step [N].

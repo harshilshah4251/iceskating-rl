@@ -32,7 +32,9 @@ from skatelab.tasks.skate import TASKS, PushEnv, make_task, run_settings  # noqa
 
 def run_try(env, act, seed, frames=None, title=""):
     obs, _ = env.reset(seed=seed)
-    x0, total, glide_steps, moving_steps, late_speeds = env.data.qpos[0], 0.0, 0, 0, []
+    total, glide_steps, moving_steps, late_speeds, path = 0.0, 0, 0, [], 0.0
+    r0 = env.data.xmat[env.trunk].reshape(3, 3)
+    heading0 = math.atan2(r0[1, 0], r0[0, 0])
     if frames is not None:
         marks = BladeMarks(env.model, env.skater.blades)
         main = mujoco.Renderer(env.model, height=576, width=1024)
@@ -43,7 +45,8 @@ def run_try(env, act, seed, frames=None, title=""):
     for step in range(env.max_steps):
         obs, reward, fell, truncated, _ = env.step(act(obs))
         total += reward
-        speed = float(env.data.qvel[0])
+        speed = math.hypot(env.data.qvel[0], env.data.qvel[1])  # speed over the ice, in any direction
+        path += speed * env.cfg.control_dt  # distance actually travelled, curves included
         if env.data.time > env.cfg.episode_s / 2:
             late_speeds.append(speed)
         if isinstance(env, PushEnv) and speed > 0.2:
@@ -63,8 +66,10 @@ def run_try(env, act, seed, frames=None, title=""):
                                            "bottom_right": status + ("  fell" if fell else "")}))
         if fell or truncated:
             break
+    r1 = env.data.xmat[env.trunk].reshape(3, 3)
+    turned = math.degrees(math.remainder(math.atan2(r1[1, 0], r1[0, 0]) - heading0, 2 * math.pi))
     return {
-        "time": env.data.time, "fell": fell, "reward": total, "distance": env.data.qpos[0] - x0,
+        "time": env.data.time, "fell": fell, "reward": total, "distance": path, "turned": abs(turned),
         "late_speed": float(np.mean(late_speeds)) if late_speeds else 0.0,
         "glide_share": glide_steps / moving_steps if moving_steps else 0.0,
     }
@@ -82,13 +87,15 @@ def main():
     env = make_task(args.task, **run_settings(args.run))  # the same task version the run was trained on
     controllers = {"nothing": lambda _o: np.zeros(env.action_space.shape), "ankle rule": ankle_rule(env), "policy": load_policy(args.run, env)}
     print(f"task {args.task}, run {args.run}: {args.tries} tries of {env.cfg.episode_s:.0f} s with pushes, seeds 1000+")
-    print(f"{'controller':11s} {'stayed up':>10s} {'time up':>8s} {'distance':>9s} {'late speed':>11s} {'one-blade':>10s} {'reward':>8s}")
+    print("distance = path actually travelled; turned = heading change from start to end of the try")
+    print(f"{'controller':11s} {'stayed up':>10s} {'time up':>8s} {'distance':>9s} {'late speed':>11s} {'turned':>7s} "
+          f"{'one-blade':>10s} {'reward':>8s}")
     for name, act in controllers.items():
         r = [run_try(env, act, 1000 + k) for k in range(args.tries)]
         up = sum(not x["fell"] for x in r)
         mean = lambda key: float(np.mean([x[key] for x in r]))  # noqa: E731
         print(f"{name:11s} {up:>4d} / {args.tries:<3d} {mean('time'):>6.2f} s {mean('distance'):>7.2f} m "
-              f"{mean('late_speed'):>8.2f} m/s {100 * mean('glide_share'):>8.0f} % {mean('reward'):>8.1f}")
+              f"{mean('late_speed'):>8.2f} m/s {mean('turned'):>5.0f}° {100 * mean('glide_share'):>8.0f} % {mean('reward'):>8.1f}")
 
     frames = []
     r = run_try(env, controllers["policy"], 1000, frames, title=f"{args.task.capitalize()} task · trained policy")

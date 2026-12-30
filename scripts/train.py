@@ -43,9 +43,12 @@ def main():
     parser.add_argument("--steps", type=int, default=1_500_000, help="total decisions to learn from")
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--hold-head", action="store_true", help="hold neck, head and mouth still; drive legs only")
+    parser.add_argument("--own-heading", action="store_true", help="glide/push: forward and sideways along the duck's heading")
     args = parser.parse_args()
 
     settings = {"hold_head": args.hold_head}
+    if args.own_heading:
+        settings["own_heading"] = True  # only glide and push have this setting
     if args.init and run_settings(args.init).get("hold_head", False) != args.hold_head:
         # A 10-motor policy cannot drive a 15-motor task, or the other way round: the network sizes differ.
         raise SystemExit(f"--init {args.init} was trained with hold_head={not args.hold_head}; match it")
