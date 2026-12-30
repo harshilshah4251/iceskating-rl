@@ -19,6 +19,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import CheckpointCallback
 from stable_baselines3.common.vec_env import SubprocVecEnv, VecMonitor, VecNormalize
 
+from skatelab.tasks.mirror import MirrorRolloutBuffer, mirror_maps
 from skatelab.tasks.skate import TASKS, make_task, run_settings
 
 RUNS = Path(__file__).resolve().parent.parent / "runs"
@@ -45,6 +46,7 @@ def main():
     parser.add_argument("--hold-head", action="store_true", help="hold neck, head and mouth still; drive legs only")
     parser.add_argument("--own-heading", action="store_true", help="glide/push: forward and sideways along the duck's heading")
     parser.add_argument("--stroke", action="store_true", help="push: reward real strokes (lift, take turns, glide)")
+    parser.add_argument("--mirror", action="store_true", help="also train on the left-right flipped copy of each decision")
     args = parser.parse_args()
 
     settings = {"hold_head": args.hold_head}
@@ -61,14 +63,19 @@ def main():
     out = RUNS / args.run
     out.mkdir(parents=True, exist_ok=True)
     # Save which task version this run uses, so scoring later rebuilds exactly the same task.
-    (out / "task.json").write_text(json.dumps({"task": args.task, "init": args.init, "settings": settings}, indent=1))
+    record = {"task": args.task, "init": args.init, "settings": settings, "training": {"mirror": args.mirror}}
+    (out / "task.json").write_text(json.dumps(record, indent=1))
+    buffer = {}
+    if args.mirror:
+        maps = mirror_maps(make_task(args.task, **settings))
+        buffer = {"rollout_buffer_class": MirrorRolloutBuffer, "rollout_buffer_kwargs": {"mirror": maps}}
     venv = VecMonitor(SubprocVecEnv([make_env(args.task, settings, i, args.seed) for i in range(args.envs)]))
 
     if args.init:
         # Keep the earlier run's input scaling (its averages and spreads), and keep updating it on the new task.
         env = VecNormalize.load(str(RUNS / args.init / "vecnormalize.pkl"), venv)
         env.training, env.norm_reward = True, True
-        model = PPO.load(RUNS / args.init / "model.zip", env=env, device="cpu", tensorboard_log=str(out / "tb"))
+        model = PPO.load(RUNS / args.init / "model.zip", env=env, device="cpu", tensorboard_log=str(out / "tb"), **buffer)
         print(f"starting from {args.init}")
     else:
         env = VecNormalize(venv, norm_obs=True, norm_reward=True, clip_obs=10.0, gamma=0.99)
@@ -76,9 +83,11 @@ def main():
             "MlpPolicy", env, n_steps=256, batch_size=1024, n_epochs=5, learning_rate=3e-4, gamma=0.99,
             gae_lambda=0.95, clip_range=0.2, ent_coef=0.0,
             policy_kwargs={"net_arch": {"pi": [256, 256], "vf": [256, 256]}, "log_std_init": -1.0},
-            seed=args.seed, tensorboard_log=str(out / "tb"), verbose=1, device="cpu",
+            seed=args.seed, tensorboard_log=str(out / "tb"), verbose=1, device="cpu", **buffer,
         )
     model.verbose = 1
+    if args.mirror:
+        model.rollout_buffer.vecnorm = env  # the flipped copies are re-scaled with the live input averages
     checkpoints = CheckpointCallback(
         save_freq=max(500_000 // args.envs, 1), save_path=str(out / "checkpoints"), save_vecnormalize=True
     )
