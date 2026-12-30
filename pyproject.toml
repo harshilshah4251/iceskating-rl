@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,7 +8,18 @@ version = "0.1.0"
 description = "Blade-ice contact physics and skating skills for legged robots in MuJoCo"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = ["numpy", "torch", "mujoco"]
+license = "MIT"
+dependencies = [
+    "numpy",
+    "torch",
+    "mujoco>=3.2",
+    "numba",              # compiled blade force, about 6x faster than plain PyTorch
+    "gymnasium",
+    "stable-baselines3",  # PPO
+    "imageio[ffmpeg]",    # videos
+    "matplotlib",         # glide_check plot
+    "pillow",             # text labels on videos
+]
 
 [project.optional-dependencies]
 test = ["pytest"]
