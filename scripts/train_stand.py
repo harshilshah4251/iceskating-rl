@@ -1,11 +1,19 @@
 """Train the stand task with PPO (Stable-Baselines3) on CPU.
 
-    python scripts/train_stand.py --envs 16 --steps 3000000 --run stand_v1
+    python scripts/train_stand.py --envs 12 --steps 1500000 --run stand_v1
+
+Words used here, from smallest to biggest:
+    physics step  MuJoCo moves the world 2 ms
+    decision      the policy picks one action: 20 ms = 10 physics steps. "--steps" counts decisions.
+    try           one episode: up to 500 decisions (10 s), or until the duck falls
+    round         12 ducks x 256 decisions = 3072 decisions collected, then one learning update
+    piece         a shuffled slice of 1024 decisions from a round (3 pieces per round)
+    pass          studying every piece once; each round does 5 passes = 15 small network updates
 
 How training works, in one loop:
-    1. Run 16 ducks at once, each in its own process, for 256 decisions each (4096 steps of experience).
+    1. Run 12 ducks at once, each in its own process, for 256 decisions each: one round, 3072 decisions.
     2. PPO looks at which actions led to more reward than expected, and nudges the policy toward them.
-    3. Repeat until --steps steps of experience have been collected.
+    3. Repeat until --steps decisions have been collected.
 
 Outputs, under runs/<run>/:
     model.zip            the trained policy (a neural network)
@@ -56,9 +64,9 @@ def main():
     model = PPO(
         "MlpPolicy",
         env,
-        n_steps=256,  # decisions per duck before each update: 256 x 16 = 4096 per update
-        batch_size=1024,  # the 4096 steps are cut into 4 pieces...
-        n_epochs=5,  # ...and each piece is studied 5 times per update
+        n_steps=256,  # decisions per duck per round: 256 x 12 = 3072 decisions per round
+        batch_size=1024,  # a round's 3072 decisions are cut into 3 pieces of 1024...
+        n_epochs=5,  # ...and every piece is studied in each of 5 passes
         learning_rate=3e-4,  # how big each nudge to the network is
         gamma=0.99,  # how much future reward counts: 0.99 looks about 100 decisions (2 s) ahead
         gae_lambda=0.95,
@@ -78,6 +86,7 @@ def main():
     model.learn(total_timesteps=args.steps, callback=checkpoints)
     model.save(out / "model")
     env.save(str(out / "vecnormalize.pkl"))
+    env.close()  # stop the 12 duck processes now, so their memory (about 1 GB each) is freed at once
     print(f"saved {out / 'model.zip'} and {out / 'vecnormalize.pkl'}")
 
 
