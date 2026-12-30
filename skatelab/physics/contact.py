@@ -20,6 +20,9 @@ import torch
 
 from .terrain import Surface, flat
 
+GRAVITY = 9.81
+"""[m/s^2]"""
+
 
 @dataclass
 class BladeContactCfg:
@@ -34,13 +37,18 @@ class BladeContactCfg:
     stations: int = 9
     """Sample points along the blade."""
     stiffness: float = 4000.0
-    """Ice stiffness per blade [N/m]."""
+    """Ice stiffness per blade [N/m]. The default sinks the Microduck about 2 mm on one blade."""
     damping: float | None = None
     """Ice damping per blade [N s/m]. ``None`` gives 0.7 of critical damping for ``damping_mass``."""
-    damping_mass: float = 0.05
-    """Mass used to derive the default damping [kg]."""
+    damping_mass: float = 0.821
+    """Mass one blade carries, used to derive the default damping [kg]. The default is the Microduck."""
     slip_speed: float = 0.05
     """Width of the smoothed friction law [m/s]."""
+
+    @classmethod
+    def for_mass(cls, mass: float, sink: float = 0.002, **kwargs) -> BladeContactCfg:
+        """Stiffness and damping for a robot of ``mass`` [kg] that sinks ``sink`` [m] standing on one blade."""
+        return cls(stiffness=mass * GRAVITY / sink, damping_mass=mass, **kwargs)
 
     def point_stiffness(self) -> float:
         """Stiffness of one sample point [N/m]."""

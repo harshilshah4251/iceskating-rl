@@ -6,7 +6,8 @@ import torch
 
 from skatelab.physics import BladeContact, flat
 
-G, MASS, INERTIA = 9.81, 0.737, 0.004
+G, MASS, INERTIA = 9.81, 0.821, 0.004
+"""The Microduck's whole mass on one blade."""
 D = torch.float64
 
 
@@ -22,6 +23,22 @@ def expmap(w):
     x, y, z = (w / a).tolist()
     k = torch.tensor([[0, -z, y], [z, 0, -x], [-y, x, 0]], dtype=D)
     return torch.eye(3, dtype=D) + math.sin(a) * k + (1 - math.cos(a)) * k @ k
+
+
+def drop(cfg, mass, duration=1.0, dt=0.005):
+    """Set a level blade carrying ``mass`` on the ice at rest. Returns its depth below the ice at each step."""
+    blade = BladeContact(cfg, dtype=D)
+    rot = torch.eye(3, dtype=D)
+    p = torch.zeros(3, dtype=D)
+    v = torch.zeros(3, dtype=D)
+    w = torch.zeros(3, dtype=D)
+    depths = []
+    for _ in range(round(duration / dt)):
+        f, _, _ = blade(p, rot, v, w, p, flat())
+        v = v + dt * (f / mass + torch.tensor([0, 0, -G], dtype=D))
+        p = p + dt * v
+        depths.append(-float(p[2]))
+    return torch.tensor(depths)
 
 
 def glide(cfg, v0, duration, yaw=0.0, dt=0.005):

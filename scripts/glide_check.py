@@ -15,7 +15,7 @@ import numpy as np
 from skatelab.physics import BladeContactCfg
 from skatelab.sim import BladeForce, sled_xml
 
-G, MASS = 9.81, 0.737
+G, MASS = 9.81, 0.821
 cfg = BladeContactCfg()
 
 

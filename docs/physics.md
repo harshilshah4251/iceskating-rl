@@ -35,9 +35,27 @@ stable. Grip 5 gives 4.9 and chatters.
 | `glide_friction` | 0.01 | Friction along the blade. |
 | `grip` | 1.5 | Friction across the blade. |
 | `stations` | 9 | Sample points along the blade. |
-| `stiffness` | 4000 N/m | Ice stiffness per blade. |
+| `stiffness` | 4000 N/m | Ice stiffness per blade. Sinks the Microduck (0.821 kg) about 2 mm on one blade. |
 | `damping` | 0.7 critical | Ice damping per blade, derived from `damping_mass`. |
+| `damping_mass` | 0.821 kg | Mass one blade carries. Set it to the robot's mass. |
 | `slip_speed` | 0.05 m/s | Width of the friction smoothing. |
+
+## Sizing the ice for a robot
+
+Size the ice for the whole robot on one blade, since a stroke puts all the weight on the gliding blade.
+`BladeContactCfg.for_mass(mass, sink=0.002)` sets:
+
+- `stiffness = mass * g / sink`, so the blade sinks `sink` metres;
+- `damping_mass = mass`, so the damping is 0.7 of critical for that load.
+
+The bounce frequency `sqrt(stiffness / mass) = sqrt(g / sink)` is then about 70 rad/s for every mass, so the 5 ms
+step stays stable at any robot size.
+
+| Robot | Mass | Stiffness |
+|---|---|---|
+| Microduck | 0.821 kg | 4027 N/m |
+| ROBOTIS OP3 | 3.15 kg | 15451 N/m |
+| Human-sized | 70 kg | 343350 N/m |
 
 ## Ice surfaces
 
@@ -51,7 +69,8 @@ points chosen by hand. They have not been fitted to measurements of real ice.
 - the glide rate `mu g` from a hand formula;
 - sideways speed that dies and does not buzz;
 - energy that never grows;
-- a straight blade that stays straight.
+- a straight blade that stays straight;
+- a 2 mm sink and a settle without a big bounce for the Microduck, the OP3 and a human-sized mass.
 
 `tests/test_sim.py` checks that the MuJoCo scene gives the same glide rate and sideways decay.
 These tests verify the code against its own equations. They say nothing about how closely the model matches real

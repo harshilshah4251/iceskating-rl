@@ -4,7 +4,7 @@ These check the code against its own equations, not against real ice.
 """
 
 import pytest
-from scenes import G, glide
+from scenes import G, drop, glide
 
 from skatelab.physics import SURFACES, BladeContactCfg
 
@@ -38,6 +38,28 @@ def test_straight_blade_stays_straight():
 def test_energy_never_grows(v0):
     r = glide(BladeContactCfg(), v0, 3.0, yaw=0.4)
     assert float((r[1:, 6] - r[:-1, 6]).max()) < 1e-6
+
+
+MICRODUCK_KG, OP3_KG, HUMAN_KG = 0.821, 3.15, 70.0
+
+
+@pytest.mark.parametrize("mass", [MICRODUCK_KG, OP3_KG, HUMAN_KG])
+def test_for_mass_sinks_two_millimetres_on_one_blade(mass):
+    depth = drop(BladeContactCfg.for_mass(mass), mass)
+    assert float(depth[-1]) == pytest.approx(0.002, rel=0.02)
+
+
+@pytest.mark.parametrize("mass", [MICRODUCK_KG, OP3_KG, HUMAN_KG])
+def test_for_mass_settles_without_a_big_bounce(mass):
+    # Damping sized for the real mass barely overshoots; damping sized for 0.05 kg overshoots by over 50 %.
+    depth = drop(BladeContactCfg.for_mass(mass), mass)
+    assert float(depth.max()) < 1.10 * float(depth[-1])
+
+
+def test_default_fits_the_microduck():
+    depth = drop(BladeContactCfg(), MICRODUCK_KG)
+    assert float(depth[-1]) == pytest.approx(0.002, rel=0.02)
+    assert float(depth.max()) < 1.10 * float(depth[-1])
 
 
 def test_surface_presets_are_ranges():

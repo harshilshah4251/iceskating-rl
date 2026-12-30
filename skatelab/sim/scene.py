@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 
-def sled_xml(mass: float = 0.737, inertia: float = 0.004, length: float = 0.25) -> str:
+def sled_xml(mass: float = 0.821, inertia: float = 0.004, length: float = 0.25) -> str:
     """One blade on flat ice that can slide in x, y and z and turn about the vertical.
 
     MuJoCo's own contacts are off; the blade force is the only thing touching the ice.
