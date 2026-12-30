@@ -1,20 +1,26 @@
 #!/bin/bash
-# Train the stand task, then score it and make the video. Runs on its own, outside any chat session.
-# Every Python process ends when its part is done, so all memory is freed when this script ends.
+# Train one run, then score it on 20 tries and save a video. Runs on its own, outside any terminal session:
 #
-#   setsid nohup scripts/train_and_score.sh stand_v1 1500000 12 > runs/stand_v1.out 2>&1 &
+#   setsid nohup scripts/train_and_score.sh push my_run --init stand_v2 --steps 5000000 < /dev/null > /dev/null 2>&1 &
 #
-# Watch it with:  tail -f runs/stand_v1.out
+# Arguments: TASK RUN, then any train.py options. Output goes to runs/RUN.out (watch it with tail -f).
+# Optional settings, from the environment or an untracked .env.local file in the repo root:
+#   PYTHON       python to use (default: python on PATH)
+#   VIDEO_DIR    where videos go (default: videos/)
+#   AFTER_SCORE  command to run when scoring is done, e.g. to upload the video
 set -e
-RUN=${1:-stand_v1}
-STEPS=${2:-1500000}
-ENVS=${3:-12}
+TASK=$1
+RUN=$2
+shift 2
 cd "$(dirname "$0")/.."
-PY=~/robotics/rl-lab/.venv/bin/python
-export OMP_NUM_THREADS=1
-echo "start $(date -u)"
-$PY scripts/train_stand.py --envs "$ENVS" --steps "$STEPS" --run "$RUN"
-echo "trained $(date -u)"
-$PY scripts/play_stand.py --run "$RUN" --tries 20
-$PY ~/robotics/rl-lab/scripts/publish_videos.py
-echo "done $(date -u)"
+[ -f .env.local ] && source .env.local
+PY=${PYTHON:-python}
+VIDEO_DIR=${VIDEO_DIR:-videos}
+export OMP_NUM_THREADS=1  # one thread per duck process; the ducks already run in parallel
+mkdir -p runs "$VIDEO_DIR"
+exec > "runs/$RUN.out" 2>&1
+echo "$RUN start $(date)"
+$PY scripts/train.py --task "$TASK" --run "$RUN" "$@"
+$PY scripts/play.py --task "$TASK" --run "$RUN" --tries 20 --video "$VIDEO_DIR/duck_$RUN.mp4"
+if [ -n "$AFTER_SCORE" ]; then $AFTER_SCORE; fi
+echo "done $(date)"

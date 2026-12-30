@@ -1,6 +1,6 @@
 """Score a trained stand policy and make a video of it.
 
-    python scripts/play_stand.py --run stand_v1 --tries 20 --video ~/robotics/rl-lab/videos/duck_stand_policy.mp4
+    python scripts/play_stand.py --run stand_v1 --tries 20 --video videos/duck_stand_policy.mp4
 
 Scoring: each "try" is one 10 s episode, with pushes, on fixed seeds the policy never trained on (1000, 1001, ...).
 We compare three controllers on the same tries:
@@ -85,7 +85,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", default="stand_v1")
     parser.add_argument("--tries", type=int, default=20)
-    parser.add_argument("--video", default=os.path.expanduser("~/robotics/rl-lab/videos/duck_stand_policy.mp4"))
+    parser.add_argument("--video", default=os.path.join(os.environ.get("VIDEO_DIR", "videos"), "duck_stand_policy.mp4"))
     args = parser.parse_args()
 
     env = StandEnv()
@@ -99,6 +99,7 @@ def main():
 
     frames = []
     seconds, fell, _ = run_try(env, controllers["policy"], 1000, frames)
+    os.makedirs(os.path.dirname(args.video) or ".", exist_ok=True)
     imageio.mimsave(args.video, frames, fps=25, macro_block_size=1)
     imageio.imwrite(args.video.rsplit(".", 1)[0] + ".png", frames[len(frames) // 2])
     print(f"saved {args.video}: try 1000, {'fell' if fell else 'stood'} at {seconds:.1f} s")

@@ -82,9 +82,9 @@ def main():
     parser.add_argument("--task", choices=sorted(TASKS), required=True)
     parser.add_argument("--run", required=True)
     parser.add_argument("--tries", type=int, default=20)
-    parser.add_argument("--video", help="default: ~/robotics/rl-lab/videos/duck_<task>_policy.mp4")
+    parser.add_argument("--video", help="default: videos/duck_<task>_policy.mp4")
     args = parser.parse_args()
-    video = args.video or os.path.expanduser(f"~/robotics/rl-lab/videos/duck_{args.task}_policy.mp4")
+    video = args.video or os.path.join(os.environ.get("VIDEO_DIR", "videos"), f"duck_{args.task}_policy.mp4")
 
     env = make_task(args.task, **run_settings(args.run))  # the same task version the run was trained on
     controllers = {"nothing": lambda _o: np.zeros(env.action_space.shape), "ankle rule": ankle_rule(env), "policy": load_policy(args.run, env)}
@@ -103,6 +103,7 @@ def main():
 
     frames = []
     r = run_try(env, controllers["policy"], 1000, frames, title=f"{args.task.capitalize()} task · trained policy")
+    os.makedirs(os.path.dirname(video) or ".", exist_ok=True)
     imageio.mimsave(video, frames, fps=25, macro_block_size=1)
     imageio.imwrite(video.rsplit(".", 1)[0] + ".png", frames[len(frames) // 2])
     print(f"saved {video}: try 1000, {'fell' if r['fell'] else 'stayed up'}, {r['distance']:.2f} m in {r['time']:.1f} s")

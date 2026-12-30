@@ -1,7 +1,7 @@
 """Render the Microduck on blades on the rink, with blade marks, its head camera and labels. No policy yet:
 the joints hold the standing pose.
 
-    python scripts/render_skater.py --speed 1.0 --seconds 3 --out ~/robotics/rl-lab/videos/duck_on_ice.mp4
+    python scripts/render_skater.py --speed 1.0 --seconds 3 --out videos/duck_on_ice.mp4
 
 The loop, once per physics step:
     1. BladeForce.apply  works out the ice force on each blade
@@ -28,9 +28,10 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--robot", default="microduck")
 parser.add_argument("--speed", type=float, default=1.0, help="start speed forward [m/s]")
 parser.add_argument("--seconds", type=float, default=3.0)
-parser.add_argument("--out", default=os.path.expanduser("~/robotics/rl-lab/videos/duck_on_ice.mp4"))
+parser.add_argument("--out", default=os.path.join(os.environ.get("VIDEO_DIR", "videos"), "duck_on_ice.mp4"))
 parser.add_argument("--still", help="also save the frame at this time [s] as a PNG next to the video", type=float)
 args = parser.parse_args()
+os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
 
 # --- Build the world and put the duck in its standing pose ---
 skater = build_skater(load_robot(args.robot))

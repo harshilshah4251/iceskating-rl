@@ -1,6 +1,6 @@
 """Render still pictures of the empty rink from a few cameras, headless.
 
-    python scripts/render_rink.py --out ~/robotics/rl-lab/videos/rink
+    python scripts/render_rink.py --out videos/rink
 
 Use it to check the scene after changing skatelab/sim/rink.py, before rendering a whole video.
 """
@@ -17,8 +17,9 @@ import mujoco
 from skatelab.sim import rink_xml
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--out", default=os.path.expanduser("~/robotics/rl-lab/videos/rink"))
+parser.add_argument("--out", default=os.path.join(os.environ.get("VIDEO_DIR", "videos"), "rink"))
 args = parser.parse_args()
+os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
 
 model = mujoco.MjModel.from_xml_string(rink_xml())
 data = mujoco.MjData(model)

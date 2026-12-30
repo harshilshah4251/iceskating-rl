@@ -57,6 +57,7 @@ axes[1].set(xlabel="time (s)", ylabel="sideways speed (m/s)", title="Sideways sp
 for ax in axes:
     ax.grid(alpha=0.3)
 fig.tight_layout()
-out = os.path.expanduser("~/robotics/rl-lab/videos/ice_glide_check.png")
+out = os.path.join(os.environ.get("VIDEO_DIR", "videos"), "ice_glide_check.png")
+os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
 fig.savefig(out)
 print("saved", out)

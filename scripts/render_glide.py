@@ -1,6 +1,6 @@
 """Render the blade gliding on ice to an MP4, headless.
 
-    python scripts/render_glide.py --out ~/robotics/rl-lab/videos/ice_blade_glide.mp4
+    python scripts/render_glide.py --out videos/ice_blade_glide.mp4
 
 The test blade starts at 2 m/s forward and 0.5 m/s sideways. Grip kills the sideways speed, then it glides straight.
 """
@@ -18,7 +18,7 @@ from skatelab.physics import BladeContactCfg
 from skatelab.sim import BladeForce, sled_xml
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--out", default=os.path.expanduser("~/robotics/rl-lab/videos/ice_blade_glide.mp4"))
+parser.add_argument("--out", default=os.path.join(os.environ.get("VIDEO_DIR", "videos"), "ice_blade_glide.mp4"))
 parser.add_argument("--seconds", type=float, default=4.0)
 args = parser.parse_args()
 
@@ -42,5 +42,6 @@ for i in range(round(args.seconds / model.opt.timestep)):
         renderer.update_scene(data, camera)
         renderer.scene.flags[mujoco.mjtRndFlag.mjRND_FOG] = 1
         frames.append(renderer.render())
+os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
 imageio.mimsave(args.out, frames, fps=30)
 print(f"saved {args.out}: {len(frames)} frames, x = {data.qpos[0]:.2f} m, y = {data.qpos[1]:.3f} m")

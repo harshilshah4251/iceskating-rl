@@ -9,3 +9,4 @@ skatelab/robots/microduck/model/
 MUJOCO_LOG.TXT
 runs/
 *.log
+.env.local
