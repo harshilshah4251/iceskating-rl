@@ -23,7 +23,7 @@ mujoco.mj_forward(model, data)
 renderer = mujoco.Renderer(model, height=480, width=800)
 renderer.scene.flags[mujoco.mjtRndFlag.mjRND_FOG] = 1
 
-views = {"wide": (14.0, -22.0, 120.0, (0, 0, 0)), "low": (3.0, -8.0, 150.0, (2.0, 0.5, 0.1))}
+views = {"wide": (19.0, -24.0, 125.0, (0, 0, 1)), "low": (4.0, -6.0, 20.0, (2.0, 0.5, 0.4))}
 for name, (distance, elevation, azimuth, lookat) in views.items():
     camera = mujoco.MjvCamera()
     camera.distance, camera.elevation, camera.azimuth = distance, elevation, azimuth

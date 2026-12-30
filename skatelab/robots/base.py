@@ -23,6 +23,16 @@ class BladeMount:
 
 
 @dataclass(frozen=True)
+class CameraMount:
+    """A forward-looking camera fixed to a body; MuJoCo cameras look along their own ``-z``."""
+
+    body: str
+    """Name of the body carrying the camera."""
+    pose: Pose
+    """Camera pose in the body frame."""
+
+
+@dataclass(frozen=True)
 class RobotModule:
     """A robot SkateLab can put on blades."""
 
@@ -41,6 +51,16 @@ class RobotModule:
     """Joint to ``(its left-right counterpart, sign)``. Enables mirrored data augmentation; empty disables it."""
     blade: dict = field(default_factory=dict)
     """:class:`skatelab.physics.BladeContactCfg` fields that suit the robot's size, e.g. blade length."""
+    stand: dict[str, float] = field(default_factory=dict)
+    """Standing joint angles [rad]. Joints not listed stand at 0."""
+    camera: CameraMount | None = None
+    """Head camera; ``None`` if the robot has none."""
+    blade_mass: float = 0.012
+    """Mass of one blade and its holder [kg]."""
+    holder_height: float = 0.010
+    """Gap between the sole and the blade edge [m]."""
+    timestep: float = 0.005
+    """Physics step the robot model is tuned for [s]."""
     source: str = ""
     """Where the robot model comes from."""
     licence: str = ""

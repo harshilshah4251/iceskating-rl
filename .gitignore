@@ -5,3 +5,5 @@ logs/
 runs/
 videos/
 *.mp4
+skatelab/robots/microduck/model/
+MUJOCO_LOG.TXT

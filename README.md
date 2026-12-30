@@ -11,6 +11,8 @@ The layout and test habits follow [SkiLab](https://github.com/ganatrask/SkiLab) 
 | Blade-ice contact force (`skatelab/physics`) | Built, tested against hand formulas |
 | Force inside MuJoCo (`skatelab/sim`) | Built, matches the PyTorch reference |
 | Robot module interface (`skatelab/robots`) | Built |
+| Microduck on blades (`skatelab/robots/microduck`, `skatelab/sim/skater.py`) | Built; stands on blades with no policy for about 0.6 s, then falls |
+| Outdoor rink scene and video extras (`skatelab/sim/rink.py`, `skatelab/sim/visuals.py`) | Built |
 | Tasks, rewards, commands (`skatelab/tasks`) | Not built |
 | Training and evaluation scripts | Not built |
 
@@ -29,9 +31,20 @@ uv pip install -e ".[test]"
 ## Quick start
 
 ```
-python scripts/glide_check.py     # blade glides at the hand-math rate, and does not slip sideways
+python scripts/fetch_microduck.py   # download the Microduck model (not stored here, see Licence)
 python -m pytest
+python scripts/glide_check.py       # blade glides at the hand-math rate, and does not slip sideways
+python scripts/render_rink.py       # still pictures of the rink
+python scripts/render_skater.py     # the Microduck on blades, with blade marks, head camera and labels
 ```
+
+Rendering needs no screen: the scripts set `MUJOCO_GL=egl`.
+
+## Licence
+
+The Microduck model is Pollen Robotics' (pollen-robotics/microduck_rl, pinned in `scripts/fetch_microduck.py`).
+Its code is Apache 2.0 and its 3D models are CC BY-NC-SA 4.0: non-commercial use only, with attribution, and changes
+shared under the same licence.
 
 ## Layout
 
