@@ -1,0 +1,78 @@
+"""Train any task with PPO, optionally starting from an earlier run's policy.
+
+    python scripts/train.py --task glide --init stand_v2 --steps 1500000 --run glide_v1
+
+Same loop and words as train_stand.py (physics step, decision, try, round, piece, pass). The one new thing is --init:
+
+    --init RUN   start from that run's policy and its input scaling, instead of a random network.
+                 It works because stand, glide and push all use the same 51 inputs and 15 actions.
+                 The earlier run's files are only read, never changed.
+"""
+
+import argparse
+import os
+from pathlib import Path
+
+import torch
+from stable_baselines3 import PPO
+from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.vec_env import SubprocVecEnv, VecMonitor, VecNormalize
+
+from skatelab.tasks.skate import TASKS
+
+RUNS = Path(__file__).resolve().parent.parent / "runs"
+
+
+def make_env(task: str, rank: int, seed: int):
+    def _init():
+        torch.set_num_threads(1)  # one core per duck process
+        env = TASKS[task]()
+        env.reset(seed=seed + rank)
+        return env
+
+    return _init
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--task", choices=sorted(TASKS), required=True)
+    parser.add_argument("--run", required=True)
+    parser.add_argument("--init", help="earlier run to start from, e.g. stand_v2")
+    parser.add_argument("--envs", type=int, default=12, help="ducks at once, one process each (about 1 GB each)")
+    parser.add_argument("--steps", type=int, default=1_500_000, help="total decisions to learn from")
+    parser.add_argument("--seed", type=int, default=0)
+    args = parser.parse_args()
+
+    out = RUNS / args.run
+    out.mkdir(parents=True, exist_ok=True)
+    venv = VecMonitor(SubprocVecEnv([make_env(args.task, i, args.seed) for i in range(args.envs)]))
+
+    if args.init:
+        # Keep the earlier run's input scaling (its averages and spreads), and keep updating it on the new task.
+        env = VecNormalize.load(str(RUNS / args.init / "vecnormalize.pkl"), venv)
+        env.training, env.norm_reward = True, True
+        model = PPO.load(RUNS / args.init / "model.zip", env=env, device="cpu", tensorboard_log=str(out / "tb"))
+        print(f"starting from {args.init}")
+    else:
+        env = VecNormalize(venv, norm_obs=True, norm_reward=True, clip_obs=10.0, gamma=0.99)
+        model = PPO(
+            "MlpPolicy", env, n_steps=256, batch_size=1024, n_epochs=5, learning_rate=3e-4, gamma=0.99,
+            gae_lambda=0.95, clip_range=0.2, ent_coef=0.0,
+            policy_kwargs={"net_arch": {"pi": [256, 256], "vf": [256, 256]}, "log_std_init": -1.0},
+            seed=args.seed, tensorboard_log=str(out / "tb"), verbose=1, device="cpu",
+        )
+    model.verbose = 1
+    checkpoints = CheckpointCallback(
+        save_freq=max(500_000 // args.envs, 1), save_path=str(out / "checkpoints"), save_vecnormalize=True
+    )
+    # reset_num_timesteps=True: the decision count starts again at 0 for this run, even when starting from --init.
+    model.learn(total_timesteps=args.steps, callback=checkpoints, reset_num_timesteps=True)
+    model.save(out / "model")
+    env.save(str(out / "vecnormalize.pkl"))
+    env.close()  # stop the duck processes now, so their memory is freed at once
+    print(f"saved {out / 'model.zip'} and {out / 'vecnormalize.pkl'}")
+
+
+if __name__ == "__main__":
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    main()

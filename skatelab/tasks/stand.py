@@ -174,5 +174,12 @@ class StandEnv(gym.Env):
             # falling: a big one-off penalty, so a fall is never worth it
             "fall": 1.0 if fell else 0.0,
         }
-        weights = {"alive": 1.0, "upright": 1.0, "pose": 0.5, "action_rate": -0.05, "wobble": -0.05, "fall": -50.0}
-        return sum(weights[k] * v for k, v in terms.items()), terms
+        terms.update(self._task_terms())  # extra terms from tasks built on this one (glide, push)
+        return sum(self.WEIGHTS[k] * v for k, v in terms.items()), terms
+
+    # How much each reward term counts. Tasks built on stand change or add to these.
+    WEIGHTS = {"alive": 1.0, "upright": 1.0, "pose": 0.5, "action_rate": -0.05, "wobble": -0.05, "fall": -50.0}
+
+    def _task_terms(self) -> dict[str, float]:
+        """Extra reward terms. Stand has none."""
+        return {}

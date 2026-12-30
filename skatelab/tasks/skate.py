@@ -1,0 +1,106 @@
+"""Glide and push: the next two tasks after stand. Both reuse stand's inputs, actions and falls.
+
+    stand   stay up on still ice                         (skatelab/tasks/stand.py)
+    glide   start moving at 0.5-1.5 m/s; stay up, keep going straight, do not brake
+    push    start almost still; make your own forward speed, and glide on one blade between pushes
+
+The inputs stay the same 51 numbers in all three, so each task can start from the policy trained on the one before.
+"Forward" means along the rink's long side, +x, which is where every try starts facing.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .stand import StandCfg, StandEnv
+
+
+@dataclass(frozen=True)
+class GlideCfg(StandCfg):
+    start_speed: tuple[float, float] = (0.5, 1.5)
+    """Forward speed at the start of a try, drawn at random [m/s]."""
+
+
+@dataclass(frozen=True)
+class PushCfg(StandCfg):
+    start_speed: tuple[float, float] = (0.0, 0.3)
+    """Forward speed at the start of a try, drawn at random [m/s]. Almost still: the duck must make its own speed."""
+    target_speed: float = 0.6
+    """Speed that earns the full forward reward [m/s]."""
+    one_blade_share: float = 0.75
+    """A "glide on one blade" means one blade carries at least this share of the weight."""
+
+
+class _MovingEnv(StandEnv):
+    """Stand, plus a forward start speed and a way to read each blade's load."""
+
+    def __init__(self, cfg):
+        super().__init__(cfg)
+        self.blade_ids = [self.model.body(b).id for b in self.skater.blades]
+
+    def reset(self, *, seed=None, options=None):
+        obs, info = super().reset(seed=seed, options=options)
+        # qvel[0] is the trunk's forward speed. Every joint below the trunk starts still, so the whole duck slides.
+        self.data.qvel[0] = self.np_random.uniform(*self.cfg.start_speed)
+        return self._obs(), info
+
+    def forward_speed(self) -> float:
+        return float(self.data.qvel[0])  # the trunk's speed along +x [m/s]
+
+    def sideways_speed(self) -> float:
+        return float(self.data.qvel[1])  # the trunk's speed along y [m/s]
+
+    def blade_loads(self) -> np.ndarray:
+        # The up force BladeForce put on each blade on the last physics step [N].
+        return np.array([self.data.xfrc_applied[i, 2] for i in self.blade_ids])
+
+
+class GlideEnv(_MovingEnv):
+    """Start gliding; stay up, go straight, do not brake."""
+
+    # Same as stand, plus forward and sideways terms. Pose counts less: gliding may need a lower stance.
+    WEIGHTS = {**StandEnv.WEIGHTS, "pose": 0.3, "forward": 1.0, "sideways": -1.0}
+
+    def __init__(self, cfg: GlideCfg | None = None):
+        super().__init__(cfg or GlideCfg())
+
+    def _task_terms(self) -> dict[str, float]:
+        return {
+            # 1 at 0.5 m/s or faster forward, 0 when stopped, negative when going backward.
+            # Ice friction slows a coasting duck by only 0.1 m/s each second, so braking is what loses this.
+            "forward": float(np.clip(self.forward_speed() / 0.5, -1.0, 1.0)),
+            # Sliding sideways means it is turning or skidding instead of going straight. Speed squared [m^2/s^2].
+            "sideways": self.sideways_speed() ** 2,
+        }
+
+
+class PushEnv(_MovingEnv):
+    """Start almost still; push to make speed, glide on one blade between pushes."""
+
+    # Forward speed is now the main goal (weight 2). Pose counts little: strokes move the legs a lot.
+    WEIGHTS = {**StandEnv.WEIGHTS, "pose": 0.2, "forward": 2.0, "one_blade_glide": 0.5, "sideways": -1.0}
+
+    def __init__(self, cfg: PushCfg | None = None):
+        super().__init__(cfg or PushCfg())
+
+    def one_blade_glide(self) -> bool:
+        loads = self.blade_loads()
+        total = loads.sum()
+        # One blade carries most of the weight AND the duck is moving: a real glide, not standing on one foot.
+        return bool(total > 0 and loads.max() / total >= self.cfg.one_blade_share and self.forward_speed() > 0.2)
+
+    def _task_terms(self) -> dict[str, float]:
+        return {
+            # 1 at the target speed or faster; 0 when still; -1 when going backward as fast.
+            # Example: 0.3 m/s with a 0.6 m/s target -> 0.5.
+            "forward": float(np.clip(self.forward_speed() / self.cfg.target_speed, -1.0, 1.0)),
+            # The glide reward: 1 on each decision spent gliding on one blade, else 0.
+            "one_blade_glide": 1.0 if self.one_blade_glide() else 0.0,
+            "sideways": self.sideways_speed() ** 2,
+        }
+
+
+TASKS = {"stand": StandEnv, "glide": GlideEnv, "push": PushEnv}
+"""Task name -> environment class, for the training and scoring scripts."""

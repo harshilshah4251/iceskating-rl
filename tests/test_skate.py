@@ -1,0 +1,75 @@
+"""Glide and push follow the Gymnasium rules, start at the right speed, and score speed and one-blade glides."""
+
+import numpy as np
+import pytest
+from gymnasium.utils.env_checker import check_env
+
+from skatelab.robots.microduck import MODEL
+from skatelab.tasks.skate import GlideEnv, PushEnv
+from skatelab.tasks.stand import StandEnv
+
+pytestmark = pytest.mark.skipif(not MODEL.exists(), reason="run scripts/fetch_microduck.py first")
+
+
+@pytest.fixture(scope="module")
+def glide():
+    return GlideEnv()
+
+
+@pytest.fixture(scope="module")
+def push():
+    return PushEnv()
+
+
+def test_follow_the_gymnasium_rules(glide, push):
+    check_env(glide, skip_render_check=True)
+    check_env(push, skip_render_check=True)
+
+
+def test_same_inputs_as_stand(glide, push):
+    # Same 51 inputs, so each task can start from the policy trained on the one before.
+    stand = StandEnv()
+    assert glide.observation_space.shape == push.observation_space.shape == stand.observation_space.shape
+    assert glide.action_space.shape == push.action_space.shape == stand.action_space.shape
+
+
+def test_glide_starts_moving(glide):
+    speeds = []
+    for seed in range(10):
+        glide.reset(seed=seed)
+        speeds.append(glide.forward_speed())
+    assert min(speeds) >= 0.5 and max(speeds) <= 1.5
+
+
+def test_push_starts_almost_still(push):
+    push.reset(seed=0)
+    assert 0.0 <= push.forward_speed() <= 0.3
+
+
+def test_forward_reward_follows_speed(push):
+    push.reset(seed=0)
+    push.data.qvel[0] = 0.3
+    assert push._task_terms()["forward"] == pytest.approx(0.5)  # 0.3 / 0.6
+    push.data.qvel[0] = -2.0
+    assert push._task_terms()["forward"] == -1.0
+
+
+def test_one_blade_glide_needs_load_and_speed(push):
+    push.reset(seed=0)
+    left, right = push.blade_ids
+    push.data.xfrc_applied[left, 2], push.data.xfrc_applied[right, 2] = 7.0, 1.0  # left carries 87.5%
+    push.data.qvel[0] = 0.5
+    assert push.one_blade_glide()
+    push.data.qvel[0] = 0.1  # too slow: standing on one foot is not a glide
+    assert not push.one_blade_glide()
+    push.data.qvel[0] = 0.5
+    push.data.xfrc_applied[left, 2], push.data.xfrc_applied[right, 2] = 4.0, 4.0  # even weight
+    assert not push.one_blade_glide()
+
+
+def test_stand_reward_is_unchanged():
+    env = StandEnv()
+    env.reset(seed=0)
+    _, reward, _, _, info = env.step(np.zeros(env.action_space.shape))
+    assert set(info["terms"]) == {"alive", "upright", "pose", "action_rate", "wobble", "fall"}
+    assert reward == pytest.approx(sum(StandEnv.WEIGHTS[k] * v for k, v in info["terms"].items()))

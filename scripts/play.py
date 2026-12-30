@@ -1,0 +1,101 @@
+"""Score a trained policy on any task and make a video. Like play_stand.py, plus speed and glide numbers.
+
+    python scripts/play.py --task push --run push_v1 --tries 20
+
+Each try is 10 s on fixed seeds the policy never trained on (1000, 1001, ...), for three controllers:
+    nothing      motors hold the standing angles
+    ankle rule   the hand-made balance rule: ankle target = stand + 2 x forward lean
+    policy       the trained network
+Numbers reported per controller: tries that stayed up, time up, distance forward, speed over the last 5 s, and the
+share of moving time spent gliding on one blade (push only).
+"""
+
+import argparse
+import math
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("MUJOCO_GL", "egl")
+
+import imageio
+import mujoco
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from play_stand import ankle_rule, load_policy  # noqa: E402  (same helpers as the stand scorer)
+
+from skatelab.sim.skater import CAMERA  # noqa: E402
+from skatelab.sim.visuals import BladeMarks, compose  # noqa: E402
+from skatelab.tasks.skate import TASKS, PushEnv  # noqa: E402
+
+
+def run_try(env, act, seed, frames=None, title=""):
+    obs, _ = env.reset(seed=seed)
+    x0, total, glide_steps, moving_steps, late_speeds = env.data.qpos[0], 0.0, 0, 0, []
+    if frames is not None:
+        marks = BladeMarks(env.model, env.skater.blades)
+        main = mujoco.Renderer(env.model, height=576, width=1024)
+        head = mujoco.Renderer(env.model, height=48, width=64)
+        camera = mujoco.MjvCamera()
+        camera.distance, camera.elevation, camera.azimuth = 1.0, -16.0, 205.0
+    fell = False
+    for step in range(env.max_steps):
+        obs, reward, fell, truncated, _ = env.step(act(obs))
+        total += reward
+        speed = float(env.data.qvel[0])
+        if env.data.time > env.cfg.episode_s / 2:
+            late_speeds.append(speed)
+        if isinstance(env, PushEnv) and speed > 0.2:
+            moving_steps += 1
+            glide_steps += env.one_blade_glide()
+        if frames is not None and step % 2 == 0:
+            marks.record(env.data)
+            camera.lookat[:] = env.data.xpos[env.trunk]
+            camera.lookat[2] = 0.08
+            main.update_scene(env.data, camera)
+            main.scene.flags[mujoco.mjtRndFlag.mjRND_FOG] = 1
+            marks.draw(main.scene)
+            head.update_scene(env.data, env.skater.name(CAMERA))
+            status = f"t {env.data.time:.1f} s  speed {speed:.2f} m/s  tilt {math.degrees(env.tilt()):.0f} deg"
+            frames.append(compose(main.render(), inset=head.render(), inset_label="head camera, 64 x 48 px",
+                                  corners={"top_left": title, "bottom_left": "Simulation, MuJoCo",
+                                           "bottom_right": status + ("  fell" if fell else "")}))
+        if fell or truncated:
+            break
+    return {
+        "time": env.data.time, "fell": fell, "reward": total, "distance": env.data.qpos[0] - x0,
+        "late_speed": float(np.mean(late_speeds)) if late_speeds else 0.0,
+        "glide_share": glide_steps / moving_steps if moving_steps else 0.0,
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--task", choices=sorted(TASKS), required=True)
+    parser.add_argument("--run", required=True)
+    parser.add_argument("--tries", type=int, default=20)
+    parser.add_argument("--video", help="default: ~/robotics/rl-lab/videos/duck_<task>_policy.mp4")
+    args = parser.parse_args()
+    video = args.video or os.path.expanduser(f"~/robotics/rl-lab/videos/duck_{args.task}_policy.mp4")
+
+    env = TASKS[args.task]()
+    controllers = {"nothing": lambda _o: np.zeros(env.model.nu), "ankle rule": ankle_rule(env), "policy": load_policy(args.run, env)}
+    print(f"task {args.task}, run {args.run}: {args.tries} tries of {env.cfg.episode_s:.0f} s with pushes, seeds 1000+")
+    print(f"{'controller':11s} {'stayed up':>10s} {'time up':>8s} {'distance':>9s} {'late speed':>11s} {'one-blade':>10s} {'reward':>8s}")
+    for name, act in controllers.items():
+        r = [run_try(env, act, 1000 + k) for k in range(args.tries)]
+        up = sum(not x["fell"] for x in r)
+        mean = lambda key: float(np.mean([x[key] for x in r]))  # noqa: E731
+        print(f"{name:11s} {up:>4d} / {args.tries:<3d} {mean('time'):>6.2f} s {mean('distance'):>7.2f} m "
+              f"{mean('late_speed'):>8.2f} m/s {100 * mean('glide_share'):>8.0f} % {mean('reward'):>8.1f}")
+
+    frames = []
+    r = run_try(env, controllers["policy"], 1000, frames, title=f"{args.task.capitalize()} task · trained policy")
+    imageio.mimsave(video, frames, fps=25, macro_block_size=1)
+    imageio.imwrite(video.rsplit(".", 1)[0] + ".png", frames[len(frames) // 2])
+    print(f"saved {video}: try 1000, {'fell' if r['fell'] else 'stayed up'}, {r['distance']:.2f} m in {r['time']:.1f} s")
+
+
+if __name__ == "__main__":
+    main()
