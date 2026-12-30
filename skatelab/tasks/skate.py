@@ -38,6 +38,9 @@ class PushCfg(StandCfg):
     """A "glide on one blade" means one blade carries at least this share of the weight."""
     own_heading: bool = False
     """As for glide: measure "forward" and "sideways" along the duck's own heading."""
+    stroke: bool = False
+    """Reward a real stroke: lift a foot, keep it up, put it down, take turns, glide on the other blade.
+    Off only for older runs, which rewarded one blade carrying 75% of the weight instead."""
 
 
 class _MovingEnv(StandEnv):
@@ -104,8 +107,29 @@ class PushEnv(_MovingEnv):
     # Forward speed is now the main goal (weight 2). Pose counts little: strokes move the legs a lot.
     WEIGHTS = {**StandEnv.WEIGHTS, "pose": 0.2, "forward": 2.0, "one_blade_glide": 0.5, "sideways": -1.0}
 
+    # Stroke version: the weight-share glide is replaced by rewards shaped like a real stroke (see _stroke_terms).
+    STROKE_WEIGHTS = {
+        **StandEnv.WEIGHTS, "pose": 0.2, "forward": 2.0, "sideways": -1.0,
+        "real_glide": 1.0, "lift_time": 5.0, "clearance": 0.5, "hop": -1.0,
+    }
+
     def __init__(self, cfg: PushCfg | None = None):
         super().__init__(cfg or PushCfg())
+        if self.cfg.stroke:
+            self.WEIGHTS = self.STROKE_WEIGHTS  # this duck's weights; the class default stays for older runs
+        self._air = np.zeros(2)  # how long each blade has been off the ice [s]
+        self._lift_ok = np.zeros(2, dtype=bool)  # did this blade's lift take turns with the other foot?
+        self._last_lifted = -1  # which blade lifted most recently: 0 left, 1 right, -1 none yet
+
+    def reset(self, *, seed=None, options=None):
+        self._air[:] = 0.0
+        self._lift_ok[:] = False
+        self._last_lifted = -1
+        return super().reset(seed=seed, options=options)
+
+    def lifted(self) -> np.ndarray:
+        """Which blades are off the ice: none of their sample points is under the ice, so the ice pushes 0 N."""
+        return self.blade_loads() < 1e-9
 
     def one_blade_glide(self) -> bool:
         loads = self.blade_loads()
@@ -113,7 +137,45 @@ class PushEnv(_MovingEnv):
         # One blade carries most of the weight AND the duck is moving: a real glide, not standing on one foot.
         return bool(total > 0 and loads.max() / total >= self.cfg.one_blade_share and self.forward_speed() > 0.2)
 
+    def real_glide(self) -> bool:
+        """Gliding on one blade with the other foot lifted off the ice, while moving: the glide of a real stroke."""
+        return bool(self.lifted().sum() == 1 and self.forward_speed() > 0.2)
+
+    def _stroke_terms(self) -> dict[str, float]:
+        # A real stroke: push one blade out, LIFT it, swing it back, set it down and glide on it while the other pushes.
+        lifted, dt = self.lifted(), self.cfg.control_dt
+        lift_time = 0.0
+        for i in range(2):
+            if lifted[i] and self._air[i] == 0.0:
+                # Lift-off. It counts only if it takes turns with the other foot (left, right, left, ...).
+                self._lift_ok[i] = self._last_lifted != i
+                self._last_lifted = i
+            if lifted[i]:
+                self._air[i] += dt
+            elif self._air[i] > 0.0:
+                # Touch-down: pay for how long the foot was up, minus 0.2 s. So a quick flick costs a little and a
+                # proper 0.6 s recovery earns 0.4 (x weight 5 = 2). Capped at 1 s. This copies the "feet air time"
+                # reward of legged-robot RL. Same foot twice in a row earns nothing.
+                if self._lift_ok[i]:
+                    lift_time += min(self._air[i], 1.0) - 0.2
+                self._air[i] = 0.0
+        heights = np.array([self.data.xpos[b][2] for b in self.blade_ids])
+        return {
+            "real_glide": 1.0 if self.real_glide() else 0.0,
+            "lift_time": lift_time,
+            # 1 per decision a lifted blade is 1-6 cm above the ice: a clean lift, not a scrape or a kick.
+            "clearance": float(np.sum(lifted & (heights > 0.01) & (heights < 0.06))),
+            # Both blades off the ice: a hop, not skating.
+            "hop": 1.0 if lifted.all() else 0.0,
+        }
+
     def _task_terms(self) -> dict[str, float]:
+        if self.cfg.stroke:
+            return {
+                "forward": float(np.clip(self.forward_speed() / self.cfg.target_speed, -1.0, 1.0)),
+                "sideways": self.sideways_speed() ** 2,
+                **self._stroke_terms(),
+            }
         return {
             # 1 at the target speed or faster; 0 when still; -1 when going backward as fast.
             # Example: 0.3 m/s with a 0.6 m/s target -> 0.5.

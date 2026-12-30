@@ -100,6 +100,47 @@ def test_own_heading_pays_for_gliding_where_it_faces():
         assert abs(env.sideways_speed()) == pytest.approx(sideways, abs=0.02)
 
 
+def _set_loads(env, left, right):
+    env.data.xfrc_applied[env.blade_ids[0], 2], env.data.xfrc_applied[env.blade_ids[1], 2] = left, right
+
+
+def test_stroke_real_glide_needs_a_lifted_foot():
+    env = make_task("push", stroke=True)
+    env.reset(seed=0)
+    env.data.qvel[0] = 0.5
+    _set_loads(env, 8.0, 0.0)  # right foot lifted
+    assert env.real_glide()
+    _set_loads(env, 7.0, 1.0)  # 87% on the left, but the right still touches: not a real glide
+    assert not env.real_glide()
+
+
+def test_stroke_lift_time_pays_for_long_lifts_that_take_turns():
+    env = make_task("push", stroke=True)
+    env.reset(seed=0)
+    dt = env.cfg.control_dt
+
+    def lift(foot, decisions):
+        paid = 0.0
+        for _ in range(decisions):
+            _set_loads(env, *((0.0, 8.0) if foot == 0 else (8.0, 0.0)))
+            paid += env._stroke_terms()["lift_time"]
+        _set_loads(env, 4.0, 4.0)  # touch down
+        return paid + env._stroke_terms()["lift_time"]
+
+    assert lift(0, 30) == pytest.approx(30 * dt - 0.2)  # left up 0.6 s: earns 0.4
+    assert lift(1, 30) == pytest.approx(30 * dt - 0.2)  # right next: takes turns, earns again
+    assert lift(1, 30) == 0.0  # right again: same foot twice, earns nothing
+    assert lift(0, 5) == pytest.approx(5 * dt - 0.2)  # a 0.1 s flick costs a little
+
+
+def test_stroke_hop_is_fined():
+    env = make_task("push", stroke=True)
+    env.reset(seed=0)
+    _set_loads(env, 0.0, 0.0)
+    terms = env._stroke_terms()
+    assert terms["hop"] == 1.0 and terms["real_glide"] == 0.0
+
+
 def test_stand_reward_is_unchanged():
     env = StandEnv()
     env.reset(seed=0)

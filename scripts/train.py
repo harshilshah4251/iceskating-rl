@@ -44,11 +44,16 @@ def main():
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--hold-head", action="store_true", help="hold neck, head and mouth still; drive legs only")
     parser.add_argument("--own-heading", action="store_true", help="glide/push: forward and sideways along the duck's heading")
+    parser.add_argument("--stroke", action="store_true", help="push: reward real strokes (lift, take turns, glide)")
     args = parser.parse_args()
 
     settings = {"hold_head": args.hold_head}
     if args.own_heading:
         settings["own_heading"] = True  # only glide and push have this setting
+    if args.stroke:
+        # Real-stroke rewards, and a higher target speed: two-foot pushing already reached 0.75 m/s, so with a
+        # 0.6 m/s target a better stroke could not earn any more forward reward.
+        settings["stroke"], settings["target_speed"] = True, 1.0
     if args.init and run_settings(args.init).get("hold_head", False) != args.hold_head:
         # A 10-motor policy cannot drive a 15-motor task, or the other way round: the network sizes differ.
         raise SystemExit(f"--init {args.init} was trained with hold_head={not args.hold_head}; match it")
