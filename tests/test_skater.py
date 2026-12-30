@@ -76,6 +76,24 @@ def test_blades_carry_the_weight():
     assert np.mean(loads) == pytest.approx(m.body_mass.sum() * 9.81, rel=0.02)
 
 
+def test_grip_does_not_chatter_on_the_feet():
+    # Chatter = the sideways force flipping direction on most physics steps. It was ~90% before the fix.
+    skater = build_skater(load_robot("microduck"), sink=SINK)
+    m, data = skater.model, mujoco.MjData(skater.model)
+    data.qpos[:], data.ctrl[:] = skater.stand_qpos, skater.stand_ctrl
+    force = BladeForce(m, skater.blades, skater.blade_cfg)
+    ids = [m.body(b).id for b in skater.blades]
+    flips, prev, steps = [0, 0], [0.0, 0.0], int(0.3 / m.opt.timestep)
+    for _ in range(steps):
+        force.apply(data)
+        mujoco.mj_step(m, data)
+        for j, i in enumerate(ids):
+            fy = data.xfrc_applied[i, 1]
+            flips[j] += fy * prev[j] < 0
+            prev[j] = fy
+    assert max(flips) < 0.05 * steps
+
+
 def test_head_camera_looks_forward_and_down(standing):
     skater, data = standing
     view = -data.cam_xmat[skater.model.camera(skater.name(CAMERA)).id].reshape(3, 3)[:, 2]

@@ -71,7 +71,10 @@ ROBOT = RobotModule(
         "head_roll": ("head_roll", -1.0),
         "mouth": ("mouth", 1.0),
     },
-    blade={"length": 0.08},  # 8 cm blades: about 1.6 times the 4.9 cm sole, for front-to-back support
+    # 8 cm blades: about 1.6 times the 4.9 cm sole, for front-to-back support.
+    # slip_speed 0.15, not the default 0.05: the grip pushes on the light foot first, not the whole duck. With 0.05
+    # the sideways force flipped sign on about 90% of physics steps (chatter). 0.15 stops it; tests/test_skater.py checks.
+    blade={"length": 0.08, "slip_speed": 0.15},
     stand=STAND,
     # Our own head camera, looking forward and 25 degrees down. (Pollen's head_camera points backward in STAND.)
     camera=CameraMount("bottom_head_shell", ((0.0, -0.0156, -0.0584), (0.0, 0.0, -0.21644, 0.9763))),

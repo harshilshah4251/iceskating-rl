@@ -21,9 +21,14 @@ speed and the blade buzzes.
 
 ## Step size and grip
 
-The sideways correction rate is `grip * g / slip_speed`. Multiplied by the step it must stay below about 2, or the
-sideways speed chatters instead of dying. With the 5 ms step and `slip_speed` 0.05 m/s, grip 1.5 gives 1.5 and is
-stable. Grip 5 gives 4.9 and chatters.
+The sideways correction rate is `grip * load / (slip_speed * mass)`, where `mass` is what the grip pushes on first.
+Multiplied by the step it must stay below about 2, or the sideways speed chatters instead of dying. With the 5 ms
+step and `slip_speed` 0.05 m/s, a blade carrying its whole mass gives `1.5 * g / 0.05 * 0.005 = 1.5` and is stable.
+Grip 5 gives 4.9 and chatters.
+
+On a robot the grip pushes on a light foot held by weak motors, not on the whole robot, so the same numbers chatter.
+The Microduck therefore uses `slip_speed` 0.15 m/s: at 0.05 its sideways blade force flipped sign on about 90% of
+physics steps. The softer grip lets the legs creep apart slowly while standing (about 26 mm in 3 s).
 
 ## Parameters
 
