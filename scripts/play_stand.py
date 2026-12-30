@@ -39,13 +39,13 @@ def load_policy(run: str, env: StandEnv):
 
 def ankle_rule(env: StandEnv):
     # The baseline from our earlier test, written as an action. Action units are scaled by action_scale.
-    names = [mujoco.mj_id2name(env.model, mujoco.mjtObj.mjOBJ_ACTUATOR, a).split("/")[-1] for a in range(env.model.nu)]
+    names = env.active_names  # the motors the policy drives, in action order
     left, right = names.index("left_ankle"), names.index("right_ankle")
 
     def act(_obs):
         up = env.data.xmat[env.trunk].reshape(3, 3)[:, 2]
         lean = math.atan2(-up[0], up[2])  # forward lean [rad]
-        a = np.zeros(env.model.nu)
+        a = np.zeros(len(names))
         a[left], a[right] = -2.0 * lean / env.cfg.action_scale, 2.0 * lean / env.cfg.action_scale
         return a
 
@@ -89,7 +89,7 @@ def main():
     args = parser.parse_args()
 
     env = StandEnv()
-    controllers = {"nothing": lambda _o: np.zeros(env.model.nu), "ankle rule": ankle_rule(env), "policy": load_policy(args.run, env)}
+    controllers = {"nothing": lambda _o: np.zeros(env.action_space.shape), "ankle rule": ankle_rule(env), "policy": load_policy(args.run, env)}
     print(f"{args.tries} tries of {env.cfg.episode_s:.0f} s with pushes, seeds 1000+")
     print(f"{'controller':12s} {'stood 10 s':>11s} {'mean time up':>13s} {'mean reward':>12s}")
     for name, act in controllers.items():

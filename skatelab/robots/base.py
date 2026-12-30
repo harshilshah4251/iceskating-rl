@@ -69,6 +69,8 @@ class RobotModule:
     """:class:`skatelab.physics.BladeContactCfg` fields that suit the robot's size, e.g. blade length."""
     stand: dict[str, float] = field(default_factory=dict)
     """Standing joint angles [rad]. Joints not listed stand at 0."""
+    head_joints: tuple[str, ...] = ()
+    """Neck and head joints. Tasks with ``hold_head`` keep these at their standing angles."""
     camera: CameraMount | None = None
     """Head camera; ``None`` if the robot has none."""
     blade_mass: float = 0.012

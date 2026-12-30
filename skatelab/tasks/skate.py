@@ -10,7 +10,9 @@ The inputs stay the same 51 numbers in all three, so each task can start from th
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
@@ -104,3 +106,19 @@ class PushEnv(_MovingEnv):
 
 TASKS = {"stand": StandEnv, "glide": GlideEnv, "push": PushEnv}
 """Task name -> environment class, for the training and scoring scripts."""
+
+CFGS = {"stand": StandCfg, "glide": GlideCfg, "push": PushCfg}
+"""Task name -> settings class."""
+
+RUNS = Path(__file__).resolve().parents[2] / "runs"
+
+
+def make_task(name: str, **settings):
+    """The task ``name`` with some settings changed, e.g. ``make_task("push", hold_head=True)``."""
+    return TASKS[name](CFGS[name](**settings))
+
+
+def run_settings(run: str) -> dict:
+    """The task settings a training run used, saved in runs/<run>/task.json. Older runs have none: defaults."""
+    path = RUNS / run / "task.json"
+    return json.loads(path.read_text())["settings"] if path.exists() else {}

@@ -5,7 +5,7 @@ import pytest
 from gymnasium.utils.env_checker import check_env
 
 from skatelab.robots.microduck import MODEL
-from skatelab.tasks.skate import GlideEnv, PushEnv
+from skatelab.tasks.skate import GlideEnv, PushEnv, make_task
 from skatelab.tasks.stand import StandEnv
 
 pytestmark = pytest.mark.skipif(not MODEL.exists(), reason="run scripts/fetch_microduck.py first")
@@ -65,6 +65,23 @@ def test_one_blade_glide_needs_load_and_speed(push):
     push.data.qvel[0] = 0.5
     push.data.xfrc_applied[left, 2], push.data.xfrc_applied[right, 2] = 4.0, 4.0  # even weight
     assert not push.one_blade_glide()
+
+
+def test_hold_head_drives_only_the_legs():
+    env = make_task("push", hold_head=True)
+    assert env.action_space.shape == (10,)
+    assert env.observation_space.shape == (36,)  # 6 + 3 x 10
+    assert not any(n in env.active_names for n in ("neck_pitch", "head_pitch", "head_yaw", "head_roll", "mouth"))
+    env.reset(seed=0)
+    env.step(np.ones(10))  # every active motor asks for its largest change
+    held = [a for a in range(env.model.nu) if a not in env.active]
+    assert np.allclose(env.data.ctrl[held], env.skater.stand_ctrl[held])  # the head targets did not move
+    assert np.allclose(env.data.ctrl[env.active], env.skater.stand_ctrl[env.active] + env.cfg.action_scale)
+
+
+def test_default_still_drives_all_fifteen_motors():
+    env = make_task("push")
+    assert env.action_space.shape == (15,) and env.observation_space.shape == (51,)
 
 
 def test_stand_reward_is_unchanged():

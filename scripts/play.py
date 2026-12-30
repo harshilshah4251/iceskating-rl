@@ -27,7 +27,7 @@ from play_stand import ankle_rule, load_policy  # noqa: E402  (same helpers as t
 
 from skatelab.sim.skater import CAMERA  # noqa: E402
 from skatelab.sim.visuals import BladeMarks, compose  # noqa: E402
-from skatelab.tasks.skate import TASKS, PushEnv  # noqa: E402
+from skatelab.tasks.skate import TASKS, PushEnv, make_task, run_settings  # noqa: E402
 
 
 def run_try(env, act, seed, frames=None, title=""):
@@ -79,8 +79,8 @@ def main():
     args = parser.parse_args()
     video = args.video or os.path.expanduser(f"~/robotics/rl-lab/videos/duck_{args.task}_policy.mp4")
 
-    env = TASKS[args.task]()
-    controllers = {"nothing": lambda _o: np.zeros(env.model.nu), "ankle rule": ankle_rule(env), "policy": load_policy(args.run, env)}
+    env = make_task(args.task, **run_settings(args.run))  # the same task version the run was trained on
+    controllers = {"nothing": lambda _o: np.zeros(env.action_space.shape), "ankle rule": ankle_rule(env), "policy": load_policy(args.run, env)}
     print(f"task {args.task}, run {args.run}: {args.tries} tries of {env.cfg.episode_s:.0f} s with pushes, seeds 1000+")
     print(f"{'controller':11s} {'stayed up':>10s} {'time up':>8s} {'distance':>9s} {'late speed':>11s} {'one-blade':>10s} {'reward':>8s}")
     for name, act in controllers.items():

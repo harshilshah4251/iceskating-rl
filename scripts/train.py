@@ -10,6 +10,7 @@ Same loop and words as train_stand.py (physics step, decision, try, round, piece
 """
 
 import argparse
+import json
 import os
 from pathlib import Path
 
@@ -18,15 +19,15 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import CheckpointCallback
 from stable_baselines3.common.vec_env import SubprocVecEnv, VecMonitor, VecNormalize
 
-from skatelab.tasks.skate import TASKS
+from skatelab.tasks.skate import TASKS, make_task, run_settings
 
 RUNS = Path(__file__).resolve().parent.parent / "runs"
 
 
-def make_env(task: str, rank: int, seed: int):
+def make_env(task: str, settings: dict, rank: int, seed: int):
     def _init():
         torch.set_num_threads(1)  # one core per duck process
-        env = TASKS[task]()
+        env = make_task(task, **settings)
         env.reset(seed=seed + rank)
         return env
 
@@ -41,11 +42,19 @@ def main():
     parser.add_argument("--envs", type=int, default=12, help="ducks at once, one process each (about 1 GB each)")
     parser.add_argument("--steps", type=int, default=1_500_000, help="total decisions to learn from")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--hold-head", action="store_true", help="hold neck, head and mouth still; drive legs only")
     args = parser.parse_args()
+
+    settings = {"hold_head": args.hold_head}
+    if args.init and run_settings(args.init).get("hold_head", False) != args.hold_head:
+        # A 10-motor policy cannot drive a 15-motor task, or the other way round: the network sizes differ.
+        raise SystemExit(f"--init {args.init} was trained with hold_head={not args.hold_head}; match it")
 
     out = RUNS / args.run
     out.mkdir(parents=True, exist_ok=True)
-    venv = VecMonitor(SubprocVecEnv([make_env(args.task, i, args.seed) for i in range(args.envs)]))
+    # Save which task version this run uses, so scoring later rebuilds exactly the same task.
+    (out / "task.json").write_text(json.dumps({"task": args.task, "init": args.init, "settings": settings}, indent=1))
+    venv = VecMonitor(SubprocVecEnv([make_env(args.task, settings, i, args.seed) for i in range(args.envs)]))
 
     if args.init:
         # Keep the earlier run's input scaling (its averages and spreads), and keep updating it on the new task.

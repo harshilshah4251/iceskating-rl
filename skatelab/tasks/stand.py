@@ -55,6 +55,9 @@ class StandCfg:
     """A random push comes every this many seconds [s]."""
     push_speed: float = 0.15
     """A push changes the trunk's speed by up to this, in each direction across the ice [m/s]."""
+    hold_head: bool = False
+    """Hold the robot's head joints (neck, head, mouth) at their standing angles; the policy drives only the rest.
+    For the Microduck that leaves the 10 leg joints: 10 actions and 6 + 3 x 10 = 36 inputs instead of 15 and 51."""
 
 
 class StandEnv(gym.Env):
@@ -71,13 +74,20 @@ class StandEnv(gym.Env):
         self.trunk = m.body(self.skater.name(self.skater.robot.root_body)).id
         self.substeps = round(self.cfg.control_dt / m.opt.timestep)  # physics steps per decision: 0.02 / 0.002 = 10
         self.max_steps = round(self.cfg.episode_s / self.cfg.control_dt)  # 10 / 0.02 = 500 decisions per try
-        # Where each motor's joint sits in qpos (positions) and qvel (speeds).
+        # Which motors the policy drives ("active"). Held motors keep their standing target and are not seen or chosen.
+        # A smaller set of actions is easier to learn, and joints the policy does not drive cannot move for no reason.
+        held = set(self.skater.robot.head_joints) if self.cfg.hold_head else set()
+        names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, a)[len(self.skater.prefix):] for a in range(m.nu)]
+        self.active = np.array([a for a in range(m.nu) if names[a] not in held])
+        self.active_names = [names[a] for a in self.active]
+        # Where each motor's joint sits in qpos (positions) and qvel (speeds): all motors, and the active ones.
         joints = m.actuator_trnid[:, 0]
-        self.qpos_ids = m.jnt_qposadr[joints]
-        self.qvel_ids = m.jnt_dofadr[joints]
+        self.qpos_all_ids = m.jnt_qposadr[joints]
+        self.qpos_ids = m.jnt_qposadr[joints[self.active]]
+        self.qvel_ids = m.jnt_dofadr[joints[self.active]]
         # Body parts that must never touch the ice: anything with a collision shape (the blades have none).
         self.floor = m.geom("fall_floor").id
-        n = m.nu  # number of motors: 15
+        n = len(self.active)  # number of motors the policy drives: 15, or 10 with hold_head
         # The policy outputs numbers between -1 and 1; we scale them to +-0.3 rad of joint change.
         self.action_space = gym.spaces.Box(-1.0, 1.0, (n,), np.float32)
         # Observation: gravity in the trunk frame (3) + trunk spin (3) + joint angles (n) + joint speeds (n) + last action (n).
@@ -124,10 +134,10 @@ class StandEnv(gym.Env):
         mujoco.mj_resetData(self.model, self.data)
         d = self.data
         d.qpos[:] = self.skater.stand_qpos
-        d.qpos[self.qpos_ids] += rng.uniform(-cfg.joint_noise, cfg.joint_noise, self.model.nu)
+        d.qpos[self.qpos_all_ids] += rng.uniform(-cfg.joint_noise, cfg.joint_noise, self.model.nu)  # every joint
         d.qvel[3:6] = rng.uniform(-cfg.start_spin, cfg.start_spin, 3)
         d.ctrl[:] = self.skater.stand_ctrl
-        self.last_action = np.zeros(self.model.nu)
+        self.last_action = np.zeros(len(self.active))
         self.steps = 0
         self.next_push = rng.uniform(*cfg.push_every_s)
         mujoco.mj_forward(self.model, d)  # work out positions and forces for the new state
@@ -136,8 +146,9 @@ class StandEnv(gym.Env):
     def step(self, action):
         action = np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
         d, cfg = self.data, self.cfg
-        # Motor targets = standing angles + the policy's change.
-        d.ctrl[:] = self.skater.stand_ctrl + cfg.action_scale * action
+        # Motor targets = standing angles + the policy's change. Held motors keep their standing angle.
+        d.ctrl[:] = self.skater.stand_ctrl
+        d.ctrl[self.active] += cfg.action_scale * action
         for _ in range(self.substeps):
             self.force.apply(d)
             mujoco.mj_step(self.model, d)

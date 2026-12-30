@@ -76,6 +76,7 @@ ROBOT = RobotModule(
     # the sideways force flipped sign on about 90% of physics steps (chatter). 0.15 stops it; tests/test_skater.py checks.
     blade={"length": 0.08, "slip_speed": 0.15},
     stand=STAND,
+    head_joints=HEAD,  # neck_pitch, head_pitch, head_yaw, head_roll, mouth
     # Our own head camera, looking forward and 25 degrees down. (Pollen's head_camera points backward in STAND.)
     camera=CameraMount("bottom_head_shell", ((0.0, -0.0156, -0.0584), (0.0, 0.0, -0.21644, 0.9763))),
     timestep=0.002,  # 2 ms, 500 steps per second: the step Pollen tunes the duck for
