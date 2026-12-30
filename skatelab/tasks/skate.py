@@ -160,11 +160,15 @@ class PushEnv(_MovingEnv):
                     lift_time += min(self._air[i], 1.0) - 0.2
                 self._air[i] = 0.0
         heights = np.array([self.data.xpos[b][2] for b in self.blade_ids])
+        # Glide and clearance pay only while the lifted foot's lift took turns with the other foot. Without this, the
+        # first stroke policy lifted the left foot 45 times out of 46 and pushed like a scooter, because these two
+        # terms paid on every decision with any foot up.
+        turns = lifted & self._lift_ok
         return {
-            "real_glide": 1.0 if self.real_glide() else 0.0,
+            "real_glide": 1.0 if self.real_glide() and turns.any() else 0.0,
             "lift_time": lift_time,
             # 1 per decision a lifted blade is 1-6 cm above the ice: a clean lift, not a scrape or a kick.
-            "clearance": float(np.sum(lifted & (heights > 0.01) & (heights < 0.06))),
+            "clearance": float(np.sum(turns & (heights > 0.01) & (heights < 0.06))),
             # Both blades off the ice: a hop, not skating.
             "hop": 1.0 if lifted.all() else 0.0,
         }

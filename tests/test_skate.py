@@ -133,6 +133,24 @@ def test_stroke_lift_time_pays_for_long_lifts_that_take_turns():
     assert lift(0, 5) == pytest.approx(5 * dt - 0.2)  # a 0.1 s flick costs a little
 
 
+def test_stroke_glide_pays_only_when_the_feet_take_turns():
+    env = make_task("push", stroke=True)
+    env.reset(seed=0)
+    env.data.qvel[0] = 0.5
+    env.data.xpos[env.blade_ids[0]][2] = 0.02  # the left blade is 2 cm up when lifted
+
+    def lifted_left_terms():
+        _set_loads(env, 0.0, 8.0)  # left up, gliding on the right
+        return env._stroke_terms()
+
+    first = lifted_left_terms()  # first lift ever: counts as taking turns
+    assert first["real_glide"] == 1.0
+    _set_loads(env, 4.0, 4.0)
+    env._stroke_terms()  # left back down
+    again = lifted_left_terms()  # left again: a scooter push
+    assert again["real_glide"] == 0.0 and again["clearance"] == 0.0
+
+
 def test_stroke_hop_is_fined():
     env = make_task("push", stroke=True)
     env.reset(seed=0)
