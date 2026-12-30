@@ -1,11 +1,14 @@
 """Render the blade gliding on ice to an MP4, headless.
 
     python scripts/render_glide.py --out ~/robotics/rl-lab/videos/ice_blade_glide.mp4
+
+The test blade starts at 2 m/s forward and 0.5 m/s sideways. Grip kills the sideways speed, then it glides straight.
 """
 
 import argparse
 import os
 
+# Draw pictures with the GPU but no screen ("EGL"). Must be set before mujoco is imported.
 os.environ.setdefault("MUJOCO_GL", "egl")
 
 import imageio
@@ -23,14 +26,14 @@ cfg = BladeContactCfg()
 model = mujoco.MjModel.from_xml_string(sled_xml())
 data = mujoco.MjData(model)
 force = BladeForce(model, ["blade"], cfg)
-data.qpos[2] = -cfg.damping_mass * 9.81 / cfg.stiffness
-data.qvel[:2] = (2.0, 0.5)
+data.qpos[2] = -cfg.damping_mass * 9.81 / cfg.stiffness  # start settled: depth = weight / stiffness
+data.qvel[:2] = (2.0, 0.5)  # forward and sideways start speed [m/s]
 
 blade = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, "blade")
 renderer = mujoco.Renderer(model, height=448, width=800)
 camera = mujoco.MjvCamera()
 camera.distance, camera.elevation, camera.azimuth = 2.0, -18.0, 200.0
-frames, every = [], round(1 / (30 * model.opt.timestep))
+frames, every = [], round(1 / (30 * model.opt.timestep))  # draw 30 pictures per simulated second
 for i in range(round(args.seconds / model.opt.timestep)):
     force.apply(data)
     mujoco.mj_step(model, data)
