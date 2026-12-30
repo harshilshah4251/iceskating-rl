@@ -8,3 +8,4 @@ videos/
 skatelab/robots/microduck/model/
 MUJOCO_LOG.TXT
 runs/
+*.log

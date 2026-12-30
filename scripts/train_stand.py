@@ -38,7 +38,7 @@ def make_env(rank: int, seed: int):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--envs", type=int, default=16, help="ducks simulated at once, one process each")
+    parser.add_argument("--envs", type=int, default=12, help="ducks simulated at once, one process each (about 1 GB of memory each)")
     parser.add_argument("--steps", type=int, default=3_000_000, help="total decisions to learn from")
     parser.add_argument("--run", default="stand_v1")
     parser.add_argument("--seed", type=int, default=0)
@@ -71,7 +71,10 @@ def main():
         tensorboard_log=str(out / "tb"),
         verbose=1,
     )
-    checkpoints = CheckpointCallback(save_freq=max(500_000 // args.envs, 1), save_path=str(out / "checkpoints"))
+    # save_vecnormalize: a checkpoint is useless without the scaling averages it was trained with.
+    checkpoints = CheckpointCallback(
+        save_freq=max(500_000 // args.envs, 1), save_path=str(out / "checkpoints"), save_vecnormalize=True
+    )
     model.learn(total_timesteps=args.steps, callback=checkpoints)
     model.save(out / "model")
     env.save(str(out / "vecnormalize.pkl"))
