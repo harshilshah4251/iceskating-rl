@@ -10,13 +10,14 @@ How a decision is flipped (input layout from StandEnv._obs: gravity 3, spin 3, j
     each joint and action        left <-> right, times the sign in the robot's mirror map (legs: -1)
 The reward is kept: the task is symmetric, so the flipped decision earns the same.
 
-This copies the "symmetric data augmentation" of SkiLab's training library (RSL-RL), which also reuses the original
-decision's old action probability for the flipped copy.
+This follows the "symmetric data augmentation" of SkiLab's training library (RSL-RL). The flipped copy gets its own
+old action chance from the policy, because a one-footed policy gives the flipped action a very different chance.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import torch
 from stable_baselines3.common.buffers import RolloutBuffer
 
 
@@ -41,6 +42,7 @@ class MirrorRolloutBuffer(RolloutBuffer):
         super().__init__(*args, **kwargs)
         self.mirror = mirror  # (obs_perm, obs_sign, act_perm, act_sign) from mirror_maps
         self.vecnorm = None  # set by the training script: the VecNormalize that scales the inputs
+        self.policy = None  # set by the training script: the policy, to score the flipped actions
 
     def get(self, batch_size=None):
         assert self.full, "the round is not finished"
@@ -54,9 +56,16 @@ class MirrorRolloutBuffer(RolloutBuffer):
             raw = self.vecnorm.unnormalize_obs(self.observations)
             flipped_obs = self.vecnorm.normalize_obs(raw[:, obs_perm] * obs_sign).astype(self.observations.dtype)
             flipped_act = (self.actions[:, act_perm] * act_sign).astype(self.actions.dtype)
+            # PPO compares each action's chance now with its chance when the round was played. The flipped action was
+            # never played, so its "then" chance is the policy's chance for it now, before PPO changes anything.
+            with torch.no_grad():
+                _, flipped_log_probs, _ = self.policy.evaluate_actions(
+                    torch.as_tensor(flipped_obs, device=self.device), torch.as_tensor(flipped_act, device=self.device)
+                )
+            self.log_probs = np.concatenate([self.log_probs, flipped_log_probs.cpu().numpy().reshape(self.log_probs.shape)])
             self.observations = np.concatenate([self.observations, flipped_obs])
             self.actions = np.concatenate([self.actions, flipped_act])
-            for name in names[2:]:  # value guesses, old action chances, advantages and returns: the same for the copy
+            for name in ["values", "advantages", "returns"]:  # the task is symmetric, so these are the same for the copy
                 self.__dict__[name] = np.concatenate([self.__dict__[name]] * 2)
             self.generator_ready = True
         total = len(self.observations)

@@ -88,6 +88,7 @@ def main():
     model.verbose = 1
     if args.mirror:
         model.rollout_buffer.vecnorm = env  # the flipped copies are re-scaled with the live input averages
+        model.rollout_buffer.policy = model.policy  # and scored by the live policy
     checkpoints = CheckpointCallback(
         save_freq=max(500_000 // args.envs, 1), save_path=str(out / "checkpoints"), save_vecnormalize=True
     )
