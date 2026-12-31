@@ -42,6 +42,7 @@ def run_try(env, act, seed, frames=None, title=""):
         camera = mujoco.MjvCamera()
         camera.distance, camera.elevation, camera.azimuth = 1.0, -16.0, 205.0
     fell = False
+    lifts, was_up = [], np.zeros(2, dtype=bool)  # which foot each lift-off was: 0 left, 1 right
     for step in range(env.max_steps):
         obs, reward, fell, truncated, _ = env.step(act(obs))
         total += reward
@@ -49,6 +50,11 @@ def run_try(env, act, seed, frames=None, title=""):
         path += speed * env.cfg.control_dt  # distance actually travelled, curves included
         if env.data.time > env.cfg.episode_s / 2:
             late_speeds.append(speed)
+        if isinstance(env, PushEnv):
+            up = env.lifted()
+            for i in np.flatnonzero(up & ~was_up):  # a lift-off: this foot just left the ice
+                lifts.append(int(i))
+            was_up = up
         if isinstance(env, PushEnv) and speed > 0.2:
             moving_steps += 1
             glide_steps += env.one_blade_glide()
@@ -74,6 +80,9 @@ def run_try(env, act, seed, frames=None, title=""):
         "late_speed": float(np.mean(late_speeds)) if late_speeds else 0.0,
         "glide_share": glide_steps / moving_steps if moving_steps else 0.0,
         "lift_share": lift_steps / moving_steps if moving_steps else 0.0,
+        "left_lifts": lifts.count(0), "right_lifts": lifts.count(1),
+        # Share of lift-offs made by the other foot than the lift before: 100% is left, right, left, ...
+        "alternate": float(np.mean(np.diff(lifts) != 0)) if len(lifts) > 1 else 0.0,
     }
 
 
@@ -100,6 +109,9 @@ def main():
         print(f"{name:11s} {up:>4d} / {args.tries:<3d} {mean('time'):>6.2f} s {mean('distance'):>7.2f} m "
               f"{mean('late_speed'):>8.2f} m/s {mean('turned'):>5.0f}° {100 * mean('glide_share'):>8.0f} % "
               f"{100 * mean('lift_share'):>10.0f} % {mean('reward'):>8.1f}")
+        if isinstance(env, PushEnv):
+            left, right = sum(x["left_lifts"] for x in r), sum(x["right_lifts"] for x in r)
+            print(f"{'':11s} lifts left {left}, right {right}; next lift on the other foot {100 * mean('alternate'):.0f} %")
 
     frames = []
     r = run_try(env, controllers["policy"], 1000, frames, title=f"{args.task.capitalize()} task · trained policy")
