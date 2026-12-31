@@ -74,6 +74,14 @@ def main():
     parser.add_argument("--mirror", action="store_true", help="also train on the left-right flipped copy of each decision")
     parser.add_argument("--gait-period", type=float, default=0.0, help="push: stroke clock, one left+right cycle [s]")
     parser.add_argument("--one-side", action="store_true", help="push with clock: learn one side, mirror it to the other")
+    parser.add_argument("--lift-window", type=float, default=0.5, help="push with clock: share of a half beat foot is up")
+    parser.add_argument("--edge-weight", type=float, default=0.0, help="push with clock: fine on blade roll past 20 deg")
+    parser.add_argument("--holder-height", type=float, help="gap between sole and blade edge [m], e.g. 0.02")
+    parser.add_argument("--heading-weight", type=float, default=1.0, help="push with clock: fine on heading drift")
+    parser.add_argument("--thrust-weight", type=float, default=0.0, help="push with clock: pay for forward ice push")
+    parser.add_argument("--stroke-min-speed", type=float, default=0.0, help="push with clock: speed for full stroke pay")
+    parser.add_argument("--action-filter", type=float, default=0.0, help="push with clock: share of last action kept")
+    parser.add_argument("--smooth-weight", type=float, default=0.05, help="push with clock: fine on jerky actions")
     parser.add_argument("--forward-weight", type=float, default=2.0, help="push with clock: weight of forward speed")
     parser.add_argument("--start-speed", type=float, nargs=2, help="forward speed range at the start of a try [m/s]")
     parser.add_argument("--lr", type=float, help="learning rate (default 3e-4, or the --init run's)")
@@ -92,6 +100,14 @@ def main():
         settings["forward_weight"] = args.forward_weight
         if args.one_side:
             settings["one_side"] = True
+        settings["lift_window"], settings["smooth_weight"] = args.lift_window, args.smooth_weight
+        settings["action_filter"] = args.action_filter
+        settings["stroke_min_speed"] = args.stroke_min_speed
+        settings["thrust_weight"] = args.thrust_weight
+        settings["heading_weight"] = args.heading_weight
+        settings["edge_weight"] = args.edge_weight
+    if args.holder_height:
+        settings["holder_height"] = args.holder_height
     if args.start_speed:
         settings["start_speed"] = tuple(args.start_speed)
     if args.init and run_settings(args.init).get("hold_head", False) != args.hold_head:

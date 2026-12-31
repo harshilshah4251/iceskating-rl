@@ -11,6 +11,7 @@ The inputs stay the same 51 numbers in all three, so each task can start from th
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,6 +51,20 @@ class PushCfg(StandCfg):
     one_side: bool = False
     """Clock version: the policy only ever learns the right-glide half. In the left-glide half its inputs and actions
     are mirrored, so a skill learned on one side works the same on the other. Earlier runs learned one side only."""
+    lift_window: float = 0.5
+    """Clock version: share of each half beat the free foot should be up. Larger means longer time in the air."""
+    edge_weight: float = 0.0
+    """Clock version: fine on a blade on the ice rolled past 20 deg (see the edge term)."""
+    heading_weight: float = 1.0
+    """Clock version: fine on drifting off the start heading."""
+    thrust_weight: float = 0.0
+    """Clock version: pay for the ice pushing the duck forward (see the thrust term)."""
+    stroke_min_speed: float = 0.0
+    """Clock version: forward speed [m/s] at which stroke pay is full; below it, pay shrinks to 0 at standstill."""
+    action_filter: float = 0.0
+    """Share of the last action kept in each new one, 0-1. 0.5 halves every jump; the policy cannot buzz the legs."""
+    smooth_weight: float = 0.05
+    """Clock version: fine on jerky actions (the action_rate term). Larger makes the legs move more smoothly."""
     forward_weight: float = 2.0
     """Clock version: how much forward speed counts. Lower while the duck first learns to glide on one leg."""
 
@@ -87,6 +102,11 @@ class _MovingEnv(StandEnv):
             return float(vy)  # old runs: speed along the rink's y [m/s]
         hx, hy = self.heading()
         return float(-vx * hy + vy * hx)  # speed to the duck's left [m/s]: a skid, not gliding where it faces
+
+    def forward_ice_force(self) -> float:
+        """Sum of the ice's push on both blades along the duck's heading [N]. Positive speeds the duck up."""
+        hx, hy = self.heading()
+        return float(sum(self.data.xfrc_applied[i, 0] * hx + self.data.xfrc_applied[i, 1] * hy for i in self.blade_ids))
 
     def blade_loads(self) -> np.ndarray:
         # The up force BladeForce put on each blade on the last physics step [N].
@@ -129,7 +149,7 @@ class PushEnv(_MovingEnv):
     GAIT_WEIGHTS = {
         **StandEnv.WEIGHTS, "pose": 0.05, "forward": 2.0, "sideways": -1.0,
         "stance": 1.0, "lift_height": 1.0, "swing": 2.0, "off_beat": -0.5, "clearance": 0.5, "hop": -1.0,
-        "heading": -1.0,
+        "heading": -1.0, "flicker": -1.0, "thrust": 0.0, "edge": 0.0,
     }
 
     def __init__(self, cfg: PushCfg | None = None):
@@ -137,12 +157,16 @@ class PushEnv(_MovingEnv):
         if self.cfg.stroke:
             self.WEIGHTS = self.STROKE_WEIGHTS  # this duck's weights; the class default stays for older runs
         if self.cfg.gait_period > 0:
-            self.WEIGHTS = {**self.GAIT_WEIGHTS, "forward": self.cfg.forward_weight}
+            self.WEIGHTS = {**self.GAIT_WEIGHTS, "forward": self.cfg.forward_weight, "thrust": self.cfg.thrust_weight,
+                            "heading": -self.cfg.heading_weight, "edge": -self.cfg.edge_weight,
+                            "action_rate": -self.cfg.smooth_weight}
             n = self.observation_space.shape[0] + 2  # plus the clock: sin and cos of the stroke phase
             self.observation_space = gym.spaces.Box(-np.inf, np.inf, (n,), np.float32)
         self._phase0 = 0.0  # where in the stroke cycle this try starts, 0-1
         self._rest_height = np.zeros(2)
         self._heading0 = (1.0, 0.0)
+        self._half, self._lifts_this_half = -1, 0  # which half beat we are in, and free-foot lift-offs in it
+        self._was_lifted = np.zeros(2, dtype=bool)
         self._air = np.zeros(2)  # how long each blade has been off the ice [s]
         self._lift_ok = np.zeros(2, dtype=bool)  # did this blade's lift take turns with the other foot?
         self._last_lifted = -1  # which blade lifted most recently: 0 left, 1 right, -1 none yet
@@ -156,6 +180,10 @@ class PushEnv(_MovingEnv):
         if self._mirrored():  # the policy's action is for the mirror duck: flip it back to the real legs
             _, _, act_perm, act_sign = self._maps
             action = np.asarray(action, dtype=np.float64)[act_perm] * act_sign
+        if self.cfg.action_filter > 0:
+            # Low-pass filter: blend the new action with the last one, so the motor targets cannot buzz.
+            a = self.cfg.action_filter
+            action = a * self.last_action + (1 - a) * np.clip(np.asarray(action, dtype=np.float64), -1.0, 1.0)
         return super().step(action)
 
     def reset(self, *, seed=None, options=None):
@@ -166,6 +194,8 @@ class PushEnv(_MovingEnv):
         self._phase0 = self.np_random.uniform()  # a random start beat, so both feet start equally often
         self._rest_height = np.array([self.data.xpos[b][2] for b in self.blade_ids])  # blade heights when standing
         self._heading0 = self.heading()
+        self._half, self._lifts_this_half = -1, 0
+        self._was_lifted = np.zeros(2, dtype=bool)
         return self._obs(), info
 
     def phase(self) -> float:
@@ -237,22 +267,44 @@ class PushEnv(_MovingEnv):
         stance = 0 if phase < 0.5 else 1
         swing = 1 - stance
         beat = (phase % 0.5) * 2  # 0-1 through this half cycle
-        want_up = 0.25 <= beat < 0.75
+        w = self.cfg.lift_window
+        want_up = (1 - w) / 2 <= beat < (1 + w) / 2
         lifted = self.lifted()
+        # A second lift-off of the free foot in the same half beat is a flicker: it tapped down and up again.
+        half = int((self.steps * self.cfg.control_dt / self.cfg.gait_period + self._phase0) * 2)
+        if half != self._half:
+            self._half, self._lifts_this_half = half, 0
+        lift_off = lifted[swing] and not self._was_lifted[swing]
+        self._lifts_this_half += int(lift_off)
+        self._was_lifted = lifted.copy()
         height = self.data.xpos[self.blade_ids[swing]][2]
         loads = self.blade_loads()
         share = loads[stance] / loads.sum() if loads.sum() > 0 else 0.0
         rise = height - self._rest_height[swing]
+        # Stroke pay scales with forward speed, so marching in place earns nothing. Example: 0.25 m/s with a 0.5 m/s
+        # gate pays half. The first from-still run lifted its feet 55% of the time but moved only 0.17 m/s.
+        m = self.cfg.stroke_min_speed
+        go = float(np.clip(self.forward_speed() / m, 0.0, 1.0)) if m > 0 else 1.0
         return {
             # Smooth pay, so a half weight shift already earns something: 0 with even weight, 1 all on the glide blade.
-            "stance": float(np.clip(2 * share - 1, 0.0, 1.0)),
+            # Paid only while the free foot should be up: in the push part of the beat the pushing blade must carry
+            # weight, or it cannot push.
+            "stance": go * float(np.clip(2 * share - 1, 0.0, 1.0)) if want_up or self.cfg.thrust_weight == 0 else 0.0,
+            # Net forward push of the ice on both blades: 1 at 0.05 g forward (0.5 m/s gained per second). This pays
+            # the push itself; the earlier stroke policies kept speed but never built it.
+            "thrust": float(np.clip(self.forward_ice_force() / (0.05 * loads.sum()), -1.0, 1.0)) if loads.sum() > 0 else 0.0,
             # Smooth pay for raising the free foot when the beat says up: 0 at rest, 1 at 3 cm or more.
             # Only while nearly upright, so tipping over (which also raises a foot) earns nothing.
-            "lift_height": float(np.clip(rise / 0.03, 0.0, 1.0)) if want_up and self.tilt() < 0.35 else 0.0,
-            "swing": 1.0 if want_up and lifted[swing] else 0.0,  # the free foot is up when the beat says so
+            "lift_height": go * float(np.clip(rise / 0.03, 0.0, 1.0)) if want_up and self.tilt() < 0.35 else 0.0,
+            "swing": go if want_up and lifted[swing] else 0.0,  # the free foot is up when the beat says so
             "off_beat": 1.0 if not want_up and lifted[swing] else 0.0,  # lifted when it should be down
-            "clearance": 1.0 if want_up and lifted[swing] and 0.01 < height < 0.06 else 0.0,  # a clean 1-6 cm lift
+            "clearance": go if want_up and lifted[swing] and 0.01 < height < 0.06 else 0.0,  # a clean 1-6 cm lift
             "hop": 1.0 if lifted.all() else 0.0,  # both blades off the ice: a hop, not skating
+            "flicker": 1.0 if lift_off and self._lifts_this_half > 1 else 0.0,
+            # Blade on the ice rolled past 20 deg: 1 per 10 deg more. Near 30 deg the wide foot hits the ice, which
+            # ended every from-still try that fell.
+            "edge": float(sum(max(0.0, math.degrees(math.acos(min(1.0, self.data.xmat[b][8]))) - 20.0) / 10.0
+                              for i, b in enumerate(self.blade_ids) if not lifted[i])),
             # Drift from the start heading: 0 straight, 0.29 at 45 deg, 1 at 90 deg. Own-heading speed alone let it circle.
             "heading": 1.0 - (self.heading()[0] * self._heading0[0] + self.heading()[1] * self._heading0[1]),
         }
