@@ -24,7 +24,7 @@ One control step here is 20 ms (50 decisions a second). The physics runs at 2 ms
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import gymnasium as gym
 import mujoco
@@ -58,6 +58,9 @@ class StandCfg:
     hold_head: bool = False
     """Hold the robot's head joints (neck, head, mouth) at their standing angles; the policy drives only the rest.
     For the Microduck that leaves the 10 leg joints: 10 actions and 6 + 3 x 10 = 36 inputs instead of 15 and 51."""
+    holder_height: float = 0.0
+    """Gap between sole and blade edge [m]; 0 keeps the robot's own. With 10 mm the Microduck's wide foot touches the
+    ice at a 16 deg lean, so a skating lean ended the try; 20 mm allows about 30 deg."""
 
 
 class StandEnv(gym.Env):
@@ -67,7 +70,11 @@ class StandEnv(gym.Env):
 
     def __init__(self, cfg: StandCfg | None = None):
         self.cfg = cfg or StandCfg()
-        self.skater = build_skater(load_robot(self.cfg.robot))
+        robot = load_robot(self.cfg.robot)
+        if self.cfg.holder_height > 0:  # taller holder: the trunk stands higher by the same amount
+            robot = replace(robot, holder_height=self.cfg.holder_height,
+                            sole_height=robot.sole_height + self.cfg.holder_height - robot.holder_height)
+        self.skater = build_skater(robot)
         m = self.model = self.skater.model
         self.data = mujoco.MjData(m)
         self.force = BladeForce(m, self.skater.blades, self.skater.blade_cfg)
