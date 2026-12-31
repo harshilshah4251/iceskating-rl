@@ -32,6 +32,10 @@ def mirror_maps(env) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     for block in range(3):  # joint angles, joint speeds, last action
         obs_perm += list(6 + block * n + act_perm)
         obs_sign += list(act_sign)
+    if getattr(env.cfg, "gait_period", 0) > 0:
+        # Stroke clock (sin, cos): the mirror of a left glide is a right glide, half a cycle on, so both flip sign.
+        obs_perm += [6 + 3 * n, 7 + 3 * n]
+        obs_sign += [-1.0, -1.0]
     return np.array(obs_perm), np.array(obs_sign), act_perm, act_sign
 
 
