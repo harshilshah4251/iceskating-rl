@@ -19,9 +19,11 @@ Scored on 20 tries of 10 s each, with random pushes, on runs trained here.
 | `glide_v1` | glide | 8.88 m travelled |
 | `push_legs_v2` | push | 0.75 m/s, but the path curved 128 degrees |
 | `push_stroke_v2` | push, stroke rewards | 1.04 m/s, 8.51 m, turned 33 degrees, but a foot was off the ice only 1% of the time |
+| `stroke_beat_v2` | push, 1 s stroke clock, one-side mode | 19 / 20 up, feet take turns 78%, 0.77 m/s, but from a 0.5-1.5 m/s start |
+| `stroke_still_v8` | push from 0-0.5 m/s, 1.2 s clock, thrust and edge terms | 20 / 20 up, feet take turns 97%, 0.70 m/s, turned 19 degrees |
 
-Open problem: real skating strokes, where one blade glides while the other foot lifts and pushes, and the feet take
-turns. Mirror training (`--mirror`) is the current attempt.
+`stroke_still_v8` skates with alternating strokes from almost still: one blade glides while the other foot lifts,
+and the feet take turns on a 1.2 s beat. The path from the first stroke run to it is in the [journal](docs/journal.md).
 
 ## Requirements
 

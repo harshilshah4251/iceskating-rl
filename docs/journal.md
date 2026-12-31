@@ -153,9 +153,30 @@ flipped copy of every decision), so a left-foot skill also teaches the right foo
 | Result | 147 -> 929 decisions per second per core (6.3x). A test checks the fast force matches PyTorch within 1e-10 |
 | Shared machine | One run at a time, at most 12 ducks (about 12 cores and 12 GB) |
 
+## Part 7: real strokes, one problem at a time
+
+Each row is one training run of 5 M decisions (about 1 h), scored on 20 tries of 10 s.
+
+| Problem seen | Fix | Result |
+|---|---|---|
+| Mirror training: approx_kl near 100, 75% of samples clipped | Flipped copy gets its own old action chance from the policy; still breaks on a one-sided policy (approx_kl 7.7), so dropped | Health guard and a 2-minute smoke test now stop broken runs within minutes |
+| The duck could not tell whose turn it was | Stroke clock input (sin, cos of a beat) | A beat to follow |
+| Clock pay also paid a foot that stayed down | Pay only a real lift on the beat; fine a lift off the beat | - |
+| All-or-nothing lift pay: 0% lifts | Smooth pay for weight share on the glide blade and for foot height; start moving, 6 s beat (one-leg glide) | 24% lifted |
+| Spun in circles (117 deg) | Fine on drift from the start heading | 48 deg |
+| 88% of lifts on one foot | One-side mode: the policy only learns one half of the beat; in the other half its inputs and actions are mirrored | 36 / 37 lifts, with no new training |
+| 1 s beat, moving start | Train on from the one-leg glide | `stroke_beat_v2`: 19/20 up, feet take turns 78% |
+| Jerky legs (action change 1.60 per decision) | Action filter 0.25 plus jerk fine | 0.97, 40% smoother. A 0.5 filter made the duck too slow to balance (12/20 up) |
+| From almost still: marched in place, 0.17 m/s | Stroke pay grows with forward speed, full at 0.5 m/s | 0.32 m/s |
+| No policy built speed; the 0.77 m/s was the start push | Stance pay only while the free foot is up, so the pushing blade carries weight; pay the ice's forward push (thrust) | 0.1 -> 0.59 m/s in 9 s |
+| Falls: the gliding blade rolled to 30 deg and the wide boot touched the ice, near the foot swap | Fine on blade roll past 20 deg; a slower 1.2 s beat for a calmer swap | `stroke_still_v8`: 20/20 up, feet take turns 97%, 0.70 m/s, turned 19 deg |
+
+Lessons: measure before fixing (each fix came from a probe); smooth rewards teach, all-or-nothing rewards hide the first
+step; give the policy what it needs to know; build symmetry in; test small before a long run.
+
 ## Open problems
 
-- One-blade gliding that alternates feet (in progress: mirror training).
+- Steadier speed: `stroke_still_v8` makes 0.70 m/s; the stroke could be longer and stronger.
 - Heading input and a steer task; staying inside the rink (boards are pictures only).
 - The lean of a blade does not change its path (no sidecut or rocker yet).
 - Speed: the PPO update now runs on one core.
