@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import gymnasium as gym
+import mujoco
 import numpy as np
 
 from .mirror import mirror_maps
@@ -53,6 +54,9 @@ class PushCfg(StandCfg):
     are mirrored, so a skill learned on one side works the same on the other. Earlier runs learned one side only."""
     lift_window: float = 0.5
     """Clock version: share of each half beat the free foot should be up. Larger means longer time in the air."""
+    lap_radius: float = 0.0
+    """Clock version: skate laps of a circle this big around the rink centre [m]; 0 skates straight. The duck gets a
+    steer input and is fined for heading error and for distance off the circle."""
     edge_weight: float = 0.0
     """Clock version: fine on a blade on the ice rolled past 20 deg (see the edge term)."""
     heading_weight: float = 1.0
@@ -149,7 +153,7 @@ class PushEnv(_MovingEnv):
     GAIT_WEIGHTS = {
         **StandEnv.WEIGHTS, "pose": 0.05, "forward": 2.0, "sideways": -1.0,
         "stance": 1.0, "lift_height": 1.0, "swing": 2.0, "off_beat": -0.5, "clearance": 0.5, "hop": -1.0,
-        "heading": -1.0, "flicker": -1.0, "thrust": 0.0, "edge": 0.0,
+        "heading": -1.0, "flicker": -1.0, "thrust": 0.0, "edge": 0.0, "track": -1.0,
     }
 
     def __init__(self, cfg: PushCfg | None = None):
@@ -160,7 +164,8 @@ class PushEnv(_MovingEnv):
             self.WEIGHTS = {**self.GAIT_WEIGHTS, "forward": self.cfg.forward_weight, "thrust": self.cfg.thrust_weight,
                             "heading": -self.cfg.heading_weight, "edge": -self.cfg.edge_weight,
                             "action_rate": -self.cfg.smooth_weight}
-            n = self.observation_space.shape[0] + 2  # plus the clock: sin and cos of the stroke phase
+            # plus the clock (sin, cos of the stroke phase), and in lap mode the steer input (sin, cos of heading error)
+            n = self.observation_space.shape[0] + 2 + (2 if self.cfg.lap_radius > 0 else 0)
             self.observation_space = gym.spaces.Box(-np.inf, np.inf, (n,), np.float32)
         self._phase0 = 0.0  # where in the stroke cycle this try starts, 0-1
         self._rest_height = np.zeros(2)
@@ -193,10 +198,26 @@ class PushEnv(_MovingEnv):
         _, info = super().reset(seed=seed, options=options)
         self._phase0 = self.np_random.uniform()  # a random start beat, so both feet start equally often
         self._rest_height = np.array([self.data.xpos[b][2] for b in self.blade_ids])  # blade heights when standing
+        if self.cfg.lap_radius > 0:
+            # Start on the lap circle (centre = rink centre), at its bottom point, facing along it (counter-clockwise).
+            self.data.qpos[0:2] = (0.0, -self.cfg.lap_radius)
+            mujoco.mj_forward(self.model, self.data)
+            self._rest_height = np.array([self.data.xpos[b][2] for b in self.blade_ids])
         self._heading0 = self.heading()
         self._half, self._lifts_this_half = -1, 0
         self._was_lifted = np.zeros(2, dtype=bool)
         return self._obs(), info
+
+    def lap_error(self) -> tuple[float, float]:
+        """Lap mode: (heading error to the lap command [rad], distance outside the lap circle [m]).
+
+        The command is the circle's tangent (counter-clockwise), turned inward by atan(2 x distance outside), so a
+        duck 0.5 m outside is steered 45 deg inward. Positive error means turn left."""
+        x, y = self.data.qpos[0], self.data.qpos[1]
+        out = math.hypot(x, y) - self.cfg.lap_radius
+        command = math.atan2(y, x) + math.pi / 2 + math.atan(2.0 * out)
+        hx, hy = self.heading()
+        return math.remainder(command - math.atan2(hy, hx), 2 * math.pi), out
 
     def phase(self) -> float:
         """Where the stroke clock is, 0-1. 0-0.5: glide on the left blade; 0.5-1: glide on the right blade."""
@@ -208,6 +229,9 @@ class PushEnv(_MovingEnv):
             return obs
         angle = 2 * np.pi * self.phase()  # the clock as a point on a circle, so 0.99 and 0.01 look close
         obs = np.concatenate([obs, [np.sin(angle), np.cos(angle)]]).astype(np.float32)
+        if self.cfg.lap_radius > 0:  # which way to steer: sin and cos of the heading error
+            err, _ = self.lap_error()
+            obs = np.concatenate([obs, [math.sin(err), math.cos(err)]]).astype(np.float32)
         if self._mirrored():
             obs_perm, obs_sign, _, _ = self._maps
             obs = (obs[obs_perm] * obs_sign).astype(np.float32)
@@ -306,7 +330,12 @@ class PushEnv(_MovingEnv):
             "edge": float(sum(max(0.0, math.degrees(math.acos(min(1.0, self.data.xmat[b][8]))) - 20.0) / 10.0
                               for i, b in enumerate(self.blade_ids) if not lifted[i])),
             # Drift from the start heading: 0 straight, 0.29 at 45 deg, 1 at 90 deg. Own-heading speed alone let it circle.
-            "heading": 1.0 - (self.heading()[0] * self._heading0[0] + self.heading()[1] * self._heading0[1]),
+            # In lap mode the same fine is on the error to the lap command instead of the start heading.
+            "heading": (1.0 - math.cos(self.lap_error()[0])) if self.cfg.lap_radius > 0 else
+                       1.0 - (self.heading()[0] * self._heading0[0] + self.heading()[1] * self._heading0[1]),
+            # Lap mode: metres off the lap circle.
+            # Capped at 1 m, so a lost duck still earns more by staying up than by falling.
+            "track": min(abs(self.lap_error()[1]), 1.0) if self.cfg.lap_radius > 0 else 0.0,
         }
 
     def _task_terms(self) -> dict[str, float]:

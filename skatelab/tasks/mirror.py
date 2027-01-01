@@ -36,6 +36,10 @@ def mirror_maps(env) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         # Stroke clock (sin, cos): the mirror of a left glide is a right glide, half a cycle on, so both flip sign.
         obs_perm += [6 + 3 * n, 7 + 3 * n]
         obs_sign += [-1.0, -1.0]
+        if getattr(env.cfg, "lap_radius", 0) > 0:
+            # Steer input (sin, cos of heading error): a left turn in the mirror is a right turn, so sin flips.
+            obs_perm += [8 + 3 * n, 9 + 3 * n]
+            obs_sign += [-1.0, 1.0]
     return np.array(obs_perm), np.array(obs_sign), act_perm, act_sign
 
 

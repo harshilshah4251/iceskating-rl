@@ -75,6 +75,9 @@ def main():
     parser.add_argument("--gait-period", type=float, default=0.0, help="push: stroke clock, one left+right cycle [s]")
     parser.add_argument("--one-side", action="store_true", help="push with clock: learn one side, mirror it to the other")
     parser.add_argument("--lift-window", type=float, default=0.5, help="push with clock: share of a half beat foot is up")
+    parser.add_argument("--target-speed", type=float, help="push with clock: speed for full forward pay (default 1.0)")
+    parser.add_argument("--lap-radius", type=float, default=0.0, help="push with clock: skate laps of this circle [m]")
+    parser.add_argument("--episode-s", type=float, help="length of one try [s] (default 10)")
     parser.add_argument("--edge-weight", type=float, default=0.0, help="push with clock: fine on blade roll past 20 deg")
     parser.add_argument("--holder-height", type=float, help="gap between sole and blade edge [m], e.g. 0.02")
     parser.add_argument("--heading-weight", type=float, default=1.0, help="push with clock: fine on heading drift")
@@ -98,6 +101,8 @@ def main():
     if args.gait_period:
         settings["gait_period"], settings["target_speed"] = args.gait_period, 1.0
         settings["forward_weight"] = args.forward_weight
+        if args.target_speed:
+            settings["target_speed"] = args.target_speed
         if args.one_side:
             settings["one_side"] = True
         settings["lift_window"], settings["smooth_weight"] = args.lift_window, args.smooth_weight
@@ -106,6 +111,10 @@ def main():
         settings["thrust_weight"] = args.thrust_weight
         settings["heading_weight"] = args.heading_weight
         settings["edge_weight"] = args.edge_weight
+        if args.lap_radius:
+            settings["lap_radius"] = args.lap_radius
+    if args.episode_s:
+        settings["episode_s"] = args.episode_s
     if args.holder_height:
         settings["holder_height"] = args.holder_height
     if args.start_speed:

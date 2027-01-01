@@ -43,6 +43,9 @@ def run_try(env, act, seed, frames=None, title=""):
         camera.distance, camera.elevation, camera.azimuth = 1.0, -16.0, 205.0
     fell = False
     lifts, was_up = [], np.zeros(2, dtype=bool)  # which foot each lift-off was: 0 left, 1 right
+    air_steps = 0  # decisions with one foot off the ice
+    lap = getattr(env.cfg, "lap_radius", 0) > 0
+    angle0, swept, off = math.atan2(env.data.qpos[1], env.data.qpos[0]), 0.0, []
     for step in range(env.max_steps):
         obs, reward, fell, truncated, _ = env.step(act(obs))
         total += reward
@@ -55,6 +58,12 @@ def run_try(env, act, seed, frames=None, title=""):
             for i in np.flatnonzero(up & ~was_up):  # a lift-off: this foot just left the ice
                 lifts.append(int(i))
             was_up = up
+            air_steps += int(up.sum() == 1)
+        if lap:  # angle swept around the rink centre, counter-clockwise positive
+            a = math.atan2(env.data.qpos[1], env.data.qpos[0])
+            swept += math.remainder(a - angle0, 2 * math.pi)
+            angle0 = a
+            off.append(abs(env.lap_error()[1]))
         if isinstance(env, PushEnv) and speed > 0.2:
             moving_steps += 1
             glide_steps += env.one_blade_glide()
@@ -81,6 +90,9 @@ def run_try(env, act, seed, frames=None, title=""):
         "glide_share": glide_steps / moving_steps if moving_steps else 0.0,
         "lift_share": lift_steps / moving_steps if moving_steps else 0.0,
         "left_lifts": lifts.count(0), "right_lifts": lifts.count(1),
+        # Mean time a foot stays up per lift-off [s]: how long each one-leg glide lasts.
+        "glide_time": air_steps * env.cfg.control_dt / len(lifts) if lifts else 0.0,
+        "laps": swept / (2 * math.pi), "off_track": float(np.mean(off)) if off else 0.0,
         # Share of lift-offs made by the other foot than the lift before: 100% is left, right, left, ...
         "alternate": float(np.mean(np.diff(lifts) != 0)) if len(lifts) > 1 else 0.0,
     }
@@ -111,7 +123,11 @@ def main():
               f"{100 * mean('lift_share'):>10.0f} % {mean('reward'):>8.1f}")
         if isinstance(env, PushEnv):
             left, right = sum(x["left_lifts"] for x in r), sum(x["right_lifts"] for x in r)
-            print(f"{'':11s} lifts left {left}, right {right}; next lift on the other foot {100 * mean('alternate'):.0f} %")
+            print(f"{'':11s} lifts left {left}, right {right}; next lift on the other foot {100 * mean('alternate'):.0f} %;"
+                  f" one-leg glide {mean('glide_time'):.2f} s per lift")
+            if getattr(env.cfg, "lap_radius", 0) > 0:
+                print(f"{'':11s} laps {mean('laps'):.2f} (min {min(x['laps'] for x in r):.2f}); "
+                      f"off the lap circle {mean('off_track'):.2f} m on average")
 
     frames = []
     r = run_try(env, controllers["policy"], 1000, frames, title=f"{args.task.capitalize()} task · trained policy")
