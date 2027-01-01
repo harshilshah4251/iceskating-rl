@@ -2,6 +2,11 @@
 
 A small two-legged robot learns to ice skate in MuJoCo, with reinforcement learning, on a CPU.
 
+![The Microduck skating 20 s down the rink with alternating one-leg glides](docs/media/duck_rink_20s.gif)
+
+*The trained policy `stroke_still_v8`: it starts almost still, then glides on one blade while the other foot lifts,
+and the feet take turns. 20 s, 13.3 m, inside the rink.*
+
 The robot is Pollen Robotics' Microduck with an 80 mm blade under each foot. The blade-ice force is written from
 scratch: the ice lets a blade slide freely along its length and resists any sideways slip. PPO (Stable-Baselines3)
 trains the robot to stand, glide and push.
