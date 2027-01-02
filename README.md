@@ -7,6 +7,11 @@ A small two-legged robot learns to ice skate in MuJoCo, with reinforcement learn
 *The trained policy `stroke_still_v8`: it starts almost still, then glides on one blade while the other foot lifts,
 and the feet take turns. 20 s, 13.3 m, inside the rink.*
 
+![The Microduck skates, then stops when told to](docs/media/duck_skate_stop_20s.gif)
+
+*`stop_v5`: it skates with alternating strokes, gets the stop command at 9 s, brakes from 0.76 m/s in 1.8 s and stands
+still.*
+
 The robot is Pollen Robotics' Microduck with an 80 mm blade under each foot. The blade-ice force is written from
 scratch: the ice lets a blade slide freely along its length and resists any sideways slip. PPO (Stable-Baselines3)
 trains the robot to stand, glide and push.
@@ -16,7 +21,7 @@ here is new. The story of the build, with every blocker and fix, is in the [proj
 
 ## Results so far
 
-Scored on 20 tries of 10 s each, with random pushes, on runs trained here.
+Scored on 20 tries of 10 s each (unless noted), with random pushes, on runs trained here.
 
 | Run | Task | Result |
 |---|---|---|
@@ -26,6 +31,7 @@ Scored on 20 tries of 10 s each, with random pushes, on runs trained here.
 | `push_stroke_v2` | push, stroke rewards | 1.04 m/s, 8.51 m, turned 33 degrees, but a foot was off the ice only 1% of the time |
 | `stroke_beat_v2` | push, 1 s stroke clock, one-side mode | 19 / 20 up, feet take turns 78%, 0.77 m/s, but from a 0.5-1.5 m/s start |
 | `stroke_still_v8` | push from 0-0.5 m/s, 1.2 s clock, thrust and edge terms | 20 / 20 up, feet take turns 97%, 0.70 m/s, turned 19 degrees |
+| `stop_v5` | skate, then a stop command at a random 5-9 s (14 s tries) | 17 / 20 up (20 / 20 without random side pushes), feet take turns 87%, stops from 0.56 m/s in 1.48 s |
 
 `stroke_still_v8` skates with alternating strokes from almost still: one blade glides while the other foot lifts,
 and the feet take turns on a 1.2 s beat. The path from the first stroke run to it is in the [journal](docs/journal.md).
