@@ -54,6 +54,11 @@ class PushCfg(StandCfg):
     are mirrored, so a skill learned on one side works the same on the other. Earlier runs learned one side only."""
     lift_window: float = 0.5
     """Clock version: share of each half beat the free foot should be up. Larger means longer time in the air."""
+    stop_after: tuple[float, float] = (0.0, 0.0)
+    """Clock version: skate, then at a random time in this range [s] the command input turns to "stop" and the duck
+    is paid for coming to rest. (0, 0) never stops."""
+    still_weight: float = 4.0
+    """Clock version, stop mode: pay for being still after the stop command."""
     lap_radius: float = 0.0
     """Clock version: skate laps of a circle this big around the rink centre [m]; 0 skates straight. The duck gets a
     steer input and is fined for heading error and for distance off the circle."""
@@ -153,7 +158,7 @@ class PushEnv(_MovingEnv):
     GAIT_WEIGHTS = {
         **StandEnv.WEIGHTS, "pose": 0.05, "forward": 2.0, "sideways": -1.0,
         "stance": 1.0, "lift_height": 1.0, "swing": 2.0, "off_beat": -0.5, "clearance": 0.5, "hop": -1.0,
-        "heading": -1.0, "flicker": -1.0, "thrust": 0.0, "edge": 0.0, "track": -1.0,
+        "heading": -1.0, "flicker": -1.0, "thrust": 0.0, "edge": 0.0, "track": -1.0, "still": 4.0,
     }
 
     def __init__(self, cfg: PushCfg | None = None):
@@ -163,12 +168,15 @@ class PushEnv(_MovingEnv):
         if self.cfg.gait_period > 0:
             self.WEIGHTS = {**self.GAIT_WEIGHTS, "forward": self.cfg.forward_weight, "thrust": self.cfg.thrust_weight,
                             "heading": -self.cfg.heading_weight, "edge": -self.cfg.edge_weight,
+                            "still": self.cfg.still_weight,
                             "action_rate": -self.cfg.smooth_weight}
             # plus the clock (sin, cos of the stroke phase), and in lap mode the steer input (sin, cos of heading error)
             n = self.observation_space.shape[0] + 2 + (2 if self.cfg.lap_radius > 0 else 0)
+            n += 1 if self.cfg.stop_after[1] > 0 else 0  # plus the skate/stop command
             self.observation_space = gym.spaces.Box(-np.inf, np.inf, (n,), np.float32)
         self._phase0 = 0.0  # where in the stroke cycle this try starts, 0-1
         self._rest_height = np.zeros(2)
+        self._t_stop = math.inf  # stop mode: when this try's stop command comes [s]
         self._heading0 = (1.0, 0.0)
         self._half, self._lifts_this_half = -1, 0  # which half beat we are in, and free-foot lift-offs in it
         self._was_lifted = np.zeros(2, dtype=bool)
@@ -206,7 +214,13 @@ class PushEnv(_MovingEnv):
         self._heading0 = self.heading()
         self._half, self._lifts_this_half = -1, 0
         self._was_lifted = np.zeros(2, dtype=bool)
+        lo, hi = self.cfg.stop_after
+        self._t_stop = self.np_random.uniform(lo, hi) if hi > 0 else math.inf
         return self._obs(), info
+
+    def stopping(self) -> bool:
+        """Stop mode: True once the try passes its stop time; the duck must then come to rest."""
+        return self.data.time >= self._t_stop
 
     def lap_error(self) -> tuple[float, float]:
         """Lap mode: (heading error to the lap command [rad], distance outside the lap circle [m]).
@@ -232,6 +246,8 @@ class PushEnv(_MovingEnv):
         if self.cfg.lap_radius > 0:  # which way to steer: sin and cos of the heading error
             err, _ = self.lap_error()
             obs = np.concatenate([obs, [math.sin(err), math.cos(err)]]).astype(np.float32)
+        if self.cfg.stop_after[1] > 0:  # the command: 1 skate, 0 stop
+            obs = np.concatenate([obs, [0.0 if self.stopping() else 1.0]]).astype(np.float32)
         if self._mirrored():
             obs_perm, obs_sign, _, _ = self._maps
             obs = (obs[obs_perm] * obs_sign).astype(np.float32)
@@ -340,11 +356,23 @@ class PushEnv(_MovingEnv):
 
     def _task_terms(self) -> dict[str, float]:
         if self.cfg.gait_period > 0:
-            return {
+            terms = {
                 "forward": float(np.clip(self.forward_speed() / self.cfg.target_speed, -1.0, 1.0)),
                 "sideways": self.sideways_speed() ** 2,
                 **self._gait_terms(),
+                "still": 0.0,
             }
+            if self.stopping():
+                # Stop command: no pay for speed or strokes; pay for being still, and fine a lifted foot (both blades
+                # down to brake). "still" falls in a straight line with speed and goes negative above 1 m/s: 1 at
+                # rest, 0 at 1 m/s, -0.5 at 1.5 m/s, so every bit of braking pays at any speed. Stop runs with a pay
+                # that was flat above 0.4 m/s, then above 1 m/s, both ignored the command and sped up to 1.3 m/s.
+                speed = math.hypot(self.data.qvel[0], self.data.qvel[1])
+                for k in ("forward", "stance", "lift_height", "swing", "clearance", "thrust"):
+                    terms[k] = 0.0
+                terms["off_beat"] = float(self.lifted().any())
+                terms["still"] = float(np.clip(1.0 - speed, -1.5, 1.0))
+            return terms
         if self.cfg.stroke:
             return {
                 "forward": float(np.clip(self.forward_speed() / self.cfg.target_speed, -1.0, 1.0)),

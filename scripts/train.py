@@ -76,6 +76,8 @@ def main():
     parser.add_argument("--one-side", action="store_true", help="push with clock: learn one side, mirror it to the other")
     parser.add_argument("--lift-window", type=float, default=0.5, help="push with clock: share of a half beat foot is up")
     parser.add_argument("--target-speed", type=float, help="push with clock: speed for full forward pay (default 1.0)")
+    parser.add_argument("--still-weight", type=float, default=4.0, help="stop mode: pay for being still")
+    parser.add_argument("--stop-after", type=float, nargs=2, help="push with clock: stop command time range [s]")
     parser.add_argument("--lap-radius", type=float, default=0.0, help="push with clock: skate laps of this circle [m]")
     parser.add_argument("--episode-s", type=float, help="length of one try [s] (default 10)")
     parser.add_argument("--edge-weight", type=float, default=0.0, help="push with clock: fine on blade roll past 20 deg")
@@ -113,6 +115,9 @@ def main():
         settings["edge_weight"] = args.edge_weight
         if args.lap_radius:
             settings["lap_radius"] = args.lap_radius
+        if args.stop_after:
+            settings["stop_after"] = tuple(args.stop_after)
+            settings["still_weight"] = args.still_weight
     if args.episode_s:
         settings["episode_s"] = args.episode_s
     if args.holder_height:

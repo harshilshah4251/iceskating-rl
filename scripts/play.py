@@ -45,6 +45,8 @@ def run_try(env, act, seed, frames=None, title=""):
     lifts, was_up = [], np.zeros(2, dtype=bool)  # which foot each lift-off was: 0 left, 1 right
     air_steps = 0  # decisions with one foot off the ice
     lap = getattr(env.cfg, "lap_radius", 0) > 0
+    stop_mode = getattr(env.cfg, "stop_after", (0, 0))[1] > 0
+    stop_t0 = stop_v0 = stopped_at = None  # when the stop command came, the speed then, and when speed fell below 0.1
     angle0, swept, off = math.atan2(env.data.qpos[1], env.data.qpos[0]), 0.0, []
     for step in range(env.max_steps):
         obs, reward, fell, truncated, _ = env.step(act(obs))
@@ -55,10 +57,16 @@ def run_try(env, act, seed, frames=None, title=""):
             late_speeds.append(speed)
         if isinstance(env, PushEnv):
             up = env.lifted()
-            for i in np.flatnonzero(up & ~was_up):  # a lift-off: this foot just left the ice
+            skating = not (stop_mode and env.stopping())  # the stroke beat counts only while told to skate
+            for i in np.flatnonzero(up & ~was_up & skating):  # a lift-off: this foot just left the ice
                 lifts.append(int(i))
             was_up = up
             air_steps += int(up.sum() == 1)
+        if stop_mode and env.stopping():
+            if stop_t0 is None:
+                stop_t0, stop_v0 = env.data.time, speed
+            if stopped_at is None and speed < 0.1:
+                stopped_at = env.data.time
         if lap:  # angle swept around the rink centre, counter-clockwise positive
             a = math.atan2(env.data.qpos[1], env.data.qpos[0])
             swept += math.remainder(a - angle0, 2 * math.pi)
@@ -93,6 +101,9 @@ def run_try(env, act, seed, frames=None, title=""):
         # Mean time a foot stays up per lift-off [s]: how long each one-leg glide lasts.
         "glide_time": air_steps * env.cfg.control_dt / len(lifts) if lifts else 0.0,
         "laps": swept / (2 * math.pi), "off_track": float(np.mean(off)) if off else 0.0,
+        "stop_v0": stop_v0 or 0.0, "end_speed": math.hypot(env.data.qvel[0], env.data.qvel[1]),
+        "stop_time": (stopped_at - stop_t0) if stopped_at is not None else math.inf,
+        "stopped": stopped_at is not None and not fell,
         # Share of lift-offs made by the other foot than the lift before: 100% is left, right, left, ...
         "alternate": float(np.mean(np.diff(lifts) != 0)) if len(lifts) > 1 else 0.0,
     }
@@ -125,6 +136,11 @@ def main():
             left, right = sum(x["left_lifts"] for x in r), sum(x["right_lifts"] for x in r)
             print(f"{'':11s} lifts left {left}, right {right}; next lift on the other foot {100 * mean('alternate'):.0f} %;"
                   f" one-leg glide {mean('glide_time'):.2f} s per lift")
+            if getattr(env.cfg, "stop_after", (0, 0))[1] > 0:
+                done = [x for x in r if x["stopped"]]
+                t = f"{np.mean([x['stop_time'] for x in done]):.2f} s" if done else "-"
+                print(f"{'':11s} stopped below 0.1 m/s and stayed up: {len(done)} / {len(r)}; time to stop {t}; "
+                      f"speed at stop command {mean('stop_v0'):.2f} m/s; end speed {mean('end_speed'):.2f} m/s")
             if getattr(env.cfg, "lap_radius", 0) > 0:
                 print(f"{'':11s} laps {mean('laps'):.2f} (min {min(x['laps'] for x in r):.2f}); "
                       f"off the lap circle {mean('off_track'):.2f} m on average")
